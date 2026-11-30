@@ -1,4 +1,11 @@
 import Pkg
+
+if Sys.islinux() && Sys.ARCH === :i686
+    # JLArrays 0.5 uses PoCL, whose runtime fails to compile on i686
+    # (JuliaGPU/GPUCompiler.jl#1085).
+    Pkg.add(name = "JLArrays", version = "0.4")
+end
+
 # Reactant, Enzyme and LLVM must come from the same resolved test environment.
 const TEST_REACTANT = haskey(Pkg.project().dependencies, "Reactant") &&
     Sys.WORD_SIZE == 64 && (Sys.islinux() || Sys.isapple()) && isempty(VERSION.prerelease)
