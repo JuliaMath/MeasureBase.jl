@@ -323,12 +323,31 @@ _superpose_batched_rand(ctx::GenContext, μ::SuperpositionMeasure, sz::SizeLike,
 function _pointwise_draws(ctx, μ::SuperpositionMeasure{<:AbstractVector}, indices)
     _on_host(ctx) || return map(_ -> rand_impl(ctx, μ), indices)
     masses, _ = _component_masses(μ)
-    cumulative = cumsum(masses)
+    components = _sampling_components(μ.components, length(indices))
+    return _draw_from_cumulative(ctx, components, cumsum(masses), indices)
+end
+
+function _draw_from_cumulative(ctx, components, cumulative, indices)
     return map(indices) do _
         threshold = rand(ctx) * last(cumulative)
         i = min(searchsortedlast(cumulative, threshold) + 1, lastindex(cumulative))
-        rand_impl(ctx, μ.components[i])
+        rand_impl(ctx, components[i])
     end
+end
+
+# A vector with one or two concrete isbits sampler types can store them
+# inline and select them without boxing every scalar draw.
+_sampling_components(cs, n) = cs
+function _sampling_components(cs::Vector{T}, n) where {T}
+    (isconcretetype(T) || T isa Union || n <= length(cs)) && return cs
+    a = first(cs)
+    i = findfirst(c -> typeof(c) !== typeof(a), cs)
+    return _sampling_pair(cs, a, isnothing(i) ? a : cs[i])
+end
+function _sampling_pair(cs, ::A, ::B) where {A,B}
+    isbitstype(A) && isbitstype(B) || return cs
+    T = Union{A,B}
+    return all(c -> c isa T, cs) ? Vector{T}(cs) : cs
 end
 
 @inline function insupportof(d::SuperpositionMeasure, x)

@@ -9,6 +9,8 @@ using MeasureBase.HeterogeneousComputing: AbstractComputeUnit
 using JLArrays: JLArray, JLBackend
 using Random: Xoshiro
 
+include(joinpath(@__DIR__, "..", "testutils.jl"))
+
 struct _MassProbeAtom <: AbstractMeasure
     atom::Int
     calls::Base.RefValue{Int}
@@ -132,6 +134,12 @@ end
     calls[] = 0
     @test MeasureBase.batched_rand_impl(GenContext{Float64}(Xoshiro(1701)), probed, (4, 32)) == draws
     @test calls[] == 2
+
+    pair = SuperpositionMeasure([weightedmeasure(-1.0, m) for m in (StdNormal(), StdExponential())])
+    rng = Xoshiro(738)
+    expected = [rand(rng, rand(rng) < 0.5 ? StdNormal() : StdExponential()) for _ in 1:2048]
+    @test rand(Xoshiro(738), pair^length(expected)) == expected
+    @test allocations_of(rand, Xoshiro(738), pair^length(expected)) < 2 * sizeof(expected)
 
     # Components are selected by mass, single variates like batches:
     m = superpose(0.3 * StdNormal(), 0.7 * Dirac(2.0))
