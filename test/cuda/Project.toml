@@ -11,5 +11,5 @@ StructArrays = "09ab397b-f2b6-538f-b94a-2f83cf4a842a"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [sources]
-HeterogeneousComputing = {url = "https://github.com/oschulz/HeterogeneousComputing.jl", rev = "81c0392723ae2cdf4ae4a805dcc9d336752e9eff"}
+HeterogeneousComputing = {url = "https://github.com/oschulz/HeterogeneousComputing.jl", rev = "a6095166801f916cd227a45428f5e52b84729905"}
 MeasureBase = {path = "../.."}
