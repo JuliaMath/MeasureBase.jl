@@ -1,4 +1,4 @@
-using SpecialFunctions: erfc, erfcinv, logerfc
+using SpecialFunctions: erfc, erfcinv
 using IrrationalConstants: invsqrt2, invsqrt2π, log2π, logtwo, sqrtπ
 
 """
@@ -53,16 +53,15 @@ logcsmf(μ::StdNormal, x) = logsmf(μ, -x)
 invlogsmf(::StdNormal, logp) = _nan_above_zero(logp, _norminvlogcdf(min(logp, zero(logp))))
 invlogcsmf(μ::StdNormal, logp) = -invlogsmf(μ, logp)
 
-# `logerfc` in the far upper tail from the asymptotic series, which is
-# exact to the float precision beyond the cut, for implementations of
-# `logerfc` that underflow there (Reactant):
+# Devices can evaluate log(erfc(x)) below the cut. Clamp that argument
+# so the unused branch stays finite when differentiating the tail.
 @inline function _logerfc(x)
     T = float(real_numtype(typeof(x)))
     cut = sqrt(-log(floatmin(T))) - one(T)
     y = max(x, cut)
     s = inv(2 * y^2)
     series = 1 - s * (1 - 3s * (1 - 5s * (1 - 7s * (1 - 9s * (1 - 11s)))))
-    return ifelse(x < cut, logerfc(x), log(series) - y^2 - log(y * T(sqrtπ)))
+    return ifelse(x < cut, log(erfc(min(x, cut))), log(series) - y^2 - log(y * T(sqrtπ)))
 end
 
 # The standard normal quantile of `exp(lp)`, also where `exp(lp)` underflows:
