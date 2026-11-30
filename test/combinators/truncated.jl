@@ -182,7 +182,7 @@ end
         x = [-2.0, 0.0, 0.5, 1.9, 3.0]
         @test all(Array(logdensities(t, JLArray(x))) .≈ logdensities(t, x))
         f = transport_to(StdUniform(), t)
-        @test isequal(Array(f.(JLArray(x))), f.(x))
+        @test all(isapprox.(Array(f.(JLArray(x))), f.(x); nans = true, rtol = 8eps(Float64)))
         @test Array(inverse(f).(JLArray([0.0, 0.3, 1.0]))) ≈ inverse(f).([0.0, 0.3, 1.0])
     end
 

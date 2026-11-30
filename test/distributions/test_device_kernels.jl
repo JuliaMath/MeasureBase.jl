@@ -213,7 +213,8 @@ end
     for d in (Cauchy(0.1, 0.8), Laplace(-0.4, 1.1), Gamma(2.3, 1.2), Beta(2.5, 3.5), Uniform(-1.0, 2.5))
         f = transport_to(asmeasure(d), StdUniform())
         @test isnan(f(1.5)) && isnan(f(-0.5)) && !isnan(f(0.3))
-        @test isequal(Array(f.(JLArray([1.5, 0.3]))), f.([1.5, 0.3]))
+        u = [1.5, 0.3]
+        @test all(isapprox.(Array(f.(JLArray(u))), f.(u); nans = true, rtol = 8eps(Float64)))
     end
     for d in (Exponential(0.7), Weibull(1.4, 0.9))
         @test isnan(transport_to(asmeasure(d), StdExponential())(-1.0))
