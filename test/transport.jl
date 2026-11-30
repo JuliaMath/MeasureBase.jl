@@ -281,6 +281,16 @@ include("testutils.jl")
         z = transport_to(StdNormal()^3, p)(x)
         @test z[3] == transport_to(StdNormal(), StdExponential())(50.0)
 
+        u = fill(0.25, 2048)
+        xv = (u = u, e = [0.0])
+        pv = productmeasure((u = StdUniform()^length(u), e = StdExponential()^1))
+        fv = transport_to(StdUniform()^(length(u) + 1), pv)
+        zv = @inferred fv(xv)
+        @test zv == vcat(u, 0.0)
+        @test allocations_of(fv, xv) < 5 * sizeof(u) ÷ 2
+        u[1] = -1.0
+        @test zv[1] == 0.25 && isnan(fv(xv)[1])
+
         test_transport(
             StdUniform()^(2, 2),
             productmeasure((StdExponential(), StdLogistic()^3)),

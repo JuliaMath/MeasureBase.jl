@@ -60,6 +60,16 @@ const StdPowerMeasure{MU<:StdMeasure,N} = PowerMeasure{MU,<:NTuple{N,OneToLike}}
 # Independent marginals can produce the terminal uniform coordinates directly.
 @inline _transport_pivot(::StdPowerMeasure{StdUniform}, ::ProductMeasure) = StdUniform
 
+# Concatenation copies the marginal coordinates. A uniform field already
+# in support can contribute its own storage directly.
+function _marginal_stdstream(
+    ::Type{StdUniform}, μ::StdPowerMeasure{T,1}, x::Vector{<:Union{Float32,Float64}},
+) where {T<:Union{StdNormal,StdUniform,StdExponential,StdLogistic}}
+    _check_pwr_shape(μ, x)
+    T === StdUniform && all(Base.Fix1(insupportof, StdUniform()), x) && return x
+    return broadcast(Base.Fix1(_ToStd{StdUniform}(), pwr_base(μ)), x)
+end
+
 # Powers of standard measures transport directly, by elementwise conversion:
 function transport_def(ν::StdPowerMeasure{NU}, μ::StdPowerMeasure{MU}, x) where {NU<:StdMeasure,MU<:StdMeasure}
     _pwr_variate(ν, maybestatic_reshape(stdconvert(NU, MU, x), mspace_flatsize(ν)))

@@ -579,8 +579,10 @@ checked_arg(::ProductMeasure{<:NamedTuple}, ::NamedTuple) = _throw_marginal_mism
 # tuples resp. named tuples of batches.
 
 function transport_to_std(::Type{S}, μ::ProductMeasure{<:Tuple}, x::Tuple) where {S<:StdMeasure}
-    _flatten_to_rv(map((m, xi) -> _as_stdstream(transport_to_std(S, m, xi)), marginals(μ), x))
+    _flatten_to_rv(map((m, xi) -> _marginal_stdstream(S, m, xi), marginals(μ), x))
 end
+
+@inline _marginal_stdstream(S, m, x) = _as_stdstream(transport_to_std(S, m, x))
 
 function transport_to_std(::Type{S}, μ::ProductMeasure{<:NamedTuple{names}}, x::NamedTuple{names}) where {S<:StdMeasure,names}
     transport_to_std(S, productmeasure(values(marginals(μ))), values(x))
