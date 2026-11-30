@@ -287,7 +287,9 @@ include("testutils.jl")
         fv = transport_to(StdUniform()^(length(u) + 1), pv)
         zv = @inferred fv(xv)
         @test zv == vcat(u, 0.0)
-        @test allocations_of(fv, xv) < 5 * sizeof(u) ÷ 2
+        # The allocator may round up the size of each output-sized buffer.
+        output_bytes = allocations_of(copy, zv)
+        @test allocations_of(fv, xv) < 5 * output_bytes ÷ 2
         u[1] = -1.0
         @test zv[1] == 0.25 && isnan(fv(xv)[1])
 
