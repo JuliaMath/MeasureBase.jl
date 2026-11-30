@@ -53,15 +53,17 @@ logcsmf(μ::StdNormal, x) = logsmf(μ, -x)
 invlogsmf(::StdNormal, logp) = _nan_above_zero(logp, _norminvlogcdf(min(logp, zero(logp))))
 invlogcsmf(μ::StdNormal, logp) = -invlogsmf(μ, logp)
 
-# Devices can evaluate log(erfc(x)) below the cut. Clamp that argument
-# so the unused branch stays finite when differentiating the tail.
+# Devices can evaluate log(erfc(x)) below the cut. Use the same comparison
+# to clamp the inactive branch and differentiate the tail at equality.
 @inline function _logerfc(x)
     T = float(real_numtype(typeof(x)))
-    cut = sqrt(-log(floatmin(T))) - one(T)
-    y = max(x, cut)
+    x, cut = promote(x, sqrt(-log(floatmin(T))) - one(T))
+    below_cut = x < cut
+    x_direct = ifelse(below_cut, x, cut)
+    y = ifelse(below_cut, cut, x)
     s = inv(2 * y^2)
     series = 1 - s * (1 - 3s * (1 - 5s * (1 - 7s * (1 - 9s * (1 - 11s)))))
-    return ifelse(x < cut, log(erfc(min(x, cut))), log(series) - y^2 - log(y * T(sqrtπ)))
+    return ifelse(below_cut, log(erfc(x_direct)), log(series) - y^2 - log(y * T(sqrtπ)))
 end
 
 # The standard normal quantile of `exp(lp)`, also where `exp(lp)` underflows:

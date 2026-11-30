@@ -71,6 +71,11 @@ using MeasureBase: asmeasure, normalize
 
 @testset "Zygote with Distributions" begin
     @test isnothing(Base.get_extension(MeasureBase, :MeasureBaseDistributionsForwardDiffPullbacksExt))
+    # The Float32 normal log-CDF switches to its tail expansion at this input.
+    x = -11.802182f0
+    ref = exp(Distributions.logpdf(Normal(), x) - Distributions.logcdf(Normal(), x))
+    @test only(Zygote.gradient(t -> logsmf(StdNormal(), t), x)) ≈ ref rtol = 8eps(Float32)
+
     fd(f, a) = (h = 1e-4 * a; (8 * (f(a + h) - f(a - h)) - (f(a + 2h) - f(a - 2h))) / (12 * h))
     to_normal(d, x) = Distributions.quantile(Normal(), Distributions.cdf(d, x))
     from_normal(d, z) = Distributions.quantile(d, Distributions.cdf(Normal(), z))
