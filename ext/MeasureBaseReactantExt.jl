@@ -9,6 +9,7 @@ using IntervalSets: Interval, endpoints, closedendpoints
 
 Base.in(::TracedRNumber{<:Real}, ::RealValues) = true
 Base.in(::TracedRNumber{<:Integer}, ::IntegerValues) = true
+Base.in(x::TracedRNumber{<:AbstractFloat}, ::IntegerValues) = isfinite(x) & (x == floor(x))
 # Interval membership must evaluate both comparisons when the point or
 # either endpoint is traced. Preserve each endpoint's open or closed bound.
 function _in_interval(i::Interval, x)

@@ -68,6 +68,7 @@ _plain(x::Number) = Float64(x)
             test_traced(v -> logdensityof.(Ref(count), v), T[-1, 0, 3, 5, 6])
         end
         test_traced(v -> logdensityof.(Ref(count), v), Float32[-0.5, 0.5, 1, 5.5])
+        test_traced(v -> logdensityof.(Ref(Counting()), v), Float32[-Inf, -2, 0.5, 1, Inf, NaN])
         density_between(a, b, x) = logdensityof(MeasureBase.Counting(MeasureBase.BoundedInts(a, b)), x)
         lo, hi = map(v -> Reactant.to_rarray(v; track_numbers=true), (0, 5))
         @test Float64(@jit density_between(lo, hi, 3)) == 0
