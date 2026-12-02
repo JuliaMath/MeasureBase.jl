@@ -22,6 +22,26 @@ const _derivatives = (
 )
 
 @testset "reference values" begin
+    @testset "count support with observation tangents" begin
+        for d in (Poisson(2.0), Bernoulli(0.3), Binomial(4, 0.3), Geometric(0.3), NegativeBinomial(2.5, 0.3)),
+            x in (-1.0, -0.5, 0.0, 0.5, 1.0, 4.0, 5.0), seed in (-1.0, 1.0)
+            m = asmeasure(d)
+            y = ForwardDiff.Dual(x, seed)
+            @test MeasureBase.insupportof(m, y) == Distributions.insupport(d, x)
+            @test ForwardDiff.value(logdensityof(m, y)) ≈ logpdf(d, x)
+        end
+        for (d, x, expected) in ((Bernoulli(0.3), 1.0, log(0.3)), (Binomial(4, 0.0), 0.0, 0.0),
+                                 (Binomial(4, 1.0), 4.0, 0.0), (Geometric(1.0), 0.0, 0.0),
+                                 (NegativeBinomial(2.5, 1.0), 0.0, 0.0))
+            y = logdensity_def(asmeasure(d), ForwardDiff.Dual(x, 1.0))
+            @test ForwardDiff.value(y) == expected
+            @test iszero(only(ForwardDiff.partials(y)))
+        end
+        m = asmeasure(Poisson(2.0))
+        x = [1.0, 4.0]
+        @test ForwardDiff.gradient(y -> sum(logdensities(m, y)), x) ≈ log(2.0) .- digamma.(x .+ 1)
+    end
+
     @testset "count probabilities and endpoint derivatives" begin
         ld(d, k) = logdensityof(asmeasure(d), k)
         p = 0.3f0

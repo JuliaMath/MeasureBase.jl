@@ -188,17 +188,19 @@ end
 @inline _family_insupport(::Beta, x) = (floor(x) >= 0) & (ceil(x) <= 1)
 
 @inline _family_logd(d::Poisson, x) = _poisson_logd(d.λ, x)
-@inline _family_insupport(::Poisson, x) = (x >= 0) & (x == floor(x))
+
+@inline _family_insupport(d::Union{Poisson,_CountFamilies}, x) = _count_insupport(d, MeasureBase._count_value(x))
+@inline _count_insupport(::Poisson, x) = (x >= 0) & (x == floor(x))
 
 @inline function _family_logd(d::Bernoulli, x)
     p = Distributions.succprob(d) + zero(x)
-    success = x == 1
+    success = MeasureBase._count_value(x) == 1
     log(ifelse(success, p, one(p))) + log1p(-ifelse(success, zero(p), p))
 end
-@inline _family_insupport(::Bernoulli, x) = (x == 0) | (x == 1)
+@inline _count_insupport(::Bernoulli, x) = (x == 0) | (x == 1)
 
-@inline _family_insupport(d::Distributions.Binomial, x) = (x >= 0) & (x <= Distributions.ntrials(d)) & (x == floor(x))
-@inline _family_insupport(::Union{Distributions.Geometric,Distributions.NegativeBinomial}, x) = (x >= 0) & isfinite(x) & (x == floor(x))
+@inline _count_insupport(d::Distributions.Binomial, x) = (x >= 0) & (x <= Distributions.ntrials(d)) & (x == floor(x))
+@inline _count_insupport(::Union{Distributions.Geometric,Distributions.NegativeBinomial}, x) = (x >= 0) & isfinite(x) & (x == floor(x))
 
 # At the two binomial endpoints the score is a single logarithm. In the
 # interior, the beta density divided by n + 1 stays accurate near a large mode.
@@ -213,7 +215,8 @@ end
     end
     # eps gives the scalar precision of a dual probability, so it adds no tangent to the count.
     k = ifelse(_family_insupport(d, x), x, zero(x)) + zero(eps(float(typeof(p))))
-    first, last = iszero(k), k == n
+    count_value = MeasureBase._count_value(k)
+    first, last = iszero(count_value), count_value == n
     edge = first | last
     MeasureBase._select(edge,
         () -> n * (log1p(-ifelse(first, p, zero(p))) + log(ifelse(last, p, one(p)))),
@@ -223,14 +226,14 @@ end
 @inline function _family_logd(d::Distributions.Geometric, x)
     p = Distributions.succprob(d) + zero(x)
     k = ifelse(_family_insupport(d, x), x, zero(x))
-    log(p) + k * log1p(-ifelse(iszero(k), zero(p), p))
+    log(p) + k * log1p(-ifelse(iszero(MeasureBase._count_value(k)), zero(p), p))
 end
 
 @inline function _family_logd(d::Distributions.NegativeBinomial, x)
     r0, p0 = Distributions.params(d)
     p, r = promote(p0 + zero(x), r0)
     k = ifelse(_family_insupport(d, x), x, zero(x)) + zero(p)
-    edge = iszero(k)
+    edge = iszero(MeasureBase._count_value(k))
     MeasureBase._select(edge, () -> r * log(ifelse(edge, p, one(p))), () -> begin
         s = r + k
         # The count coefficient is 1/((r+k) B(r,k+1)).

@@ -200,6 +200,8 @@ function _beta_quantile_pair_impl end
 @inline _dualtag() = Nothing
 @inline _dualtag(::Number, rest::Number...) = _dualtag(rest...)
 @inline _positive_finite(x) = isfinite(x) & (x > 0)
+# Support and outcome decisions compare the observation's primal value.
+@inline _count_value(x) = x
 
 # Distributions implementation hooks, specialized for dual numbers in the
 # ForwardDiff extension:
