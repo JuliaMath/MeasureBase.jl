@@ -33,6 +33,17 @@ end
     end
 end
 
+@testset "Enzyme negative-binomial parameter scores" begin
+    for (r, p, k) in ((2.5, 0.3, 3), (10_000.0f0, prevfloat(1.0f0), 1))
+        mass(r, p) = logdensityof(asmeasure(NegativeBinomial(r, p; check_args = false)), k)
+        dr = log(p) + sum(j -> inv(r + j), 0:(k - 1))
+        dp = r / p - k / (1 - p)
+        reverse = Enzyme.gradient(Enzyme.Reverse, mass, r, p)
+        @test reverse[1] ≈ dr rtol = 30eps(typeof(r))
+        @test reverse[2] ≈ dp rtol = 30eps(typeof(r))
+    end
+end
+
 @testset "Enzyme shape and probability derivatives" begin
     # The gamma shape derivative is an independent 50-digit reference
     # (also used in test_reference_values.jl); the beta derivatives follow

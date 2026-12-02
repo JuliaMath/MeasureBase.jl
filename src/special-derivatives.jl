@@ -3,6 +3,9 @@
 using SpecialFunctions: digamma, loggamma, logbeta
 using LogExpFunctions: log1pmx
 
+# The Enzyme extension differentiates this normalization through its shape scores.
+_positive_logbeta(a, b) = logbeta(a, b)
+
 # Derivatives of the regularized incomplete gamma and beta functions with
 # respect to their shape parameters. The power series and continued
 # fractions of the functions are differentiated term by term, following

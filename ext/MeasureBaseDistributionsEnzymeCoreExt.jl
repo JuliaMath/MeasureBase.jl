@@ -10,6 +10,20 @@ using EnzymeCore:
 using MeasureBase: _gamma_cdf, _gamma_ccdf, _gamma_quantile, _gamma_cquantile
 using MeasureBase: _beta_cdf_pair, _beta_quantile_pair, _gamma_logpdf, _beta_logpdf
 using MeasureBase: _gamma_cdf_dshape, _beta_cdf_dshape
+using MeasureBase: _positive_logbeta, _digamma_diff
+using SpecialFunctions: digamma
+
+# For unequal shapes, subtracting two nearly equal digammas loses precision.
+function _logbeta_dshape(a, b, ψ)
+    0 < b < a / 4 && return -_digamma_diff(promote(float(a), float(b))...)
+    digamma(a) - ψ
+end
+
+EnzymeRules.@easy_rule(
+    _positive_logbeta(a::Real, b::Real),
+    @setup(ψ = digamma(a + b)),
+    (_logbeta_dshape(a, b, ψ), _logbeta_dshape(b, a, ψ)),
+)
 
 # Combined pointwise reverse mode releases each likelihood tape within its GPU thread.
 function MeasureBase._device_logdensity_value_gradient!(mode, density, x, gradient)

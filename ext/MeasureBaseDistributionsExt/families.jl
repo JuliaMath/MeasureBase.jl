@@ -79,7 +79,7 @@ end
 
 # Log-density of the beta distribution at `0 <= x <= 1`:
 @inline function _beta_logd(α, β, x)
-    direct = _clog(α - 1, x) + _clog1m(β - 1, x) - logbeta(α, β)
+    direct = _clog(α - 1, x) + _clog1m(β - 1, x) - MeasureBase._positive_logbeta(α, β)
     concentrated = min(α, β) >= _concentrated
     concentrated === false && return direct
     a, b = _atleast_concentrated(α), _atleast_concentrated(β)
