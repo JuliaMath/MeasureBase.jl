@@ -251,6 +251,12 @@ _plain(x::Number) = Float64(x)
         end
         test_traced(x -> logdensities(asmeasure(Poisson(2.7)), x), Float64.(rand(Poisson(2.7), 10)))
         test_traced(x -> logdensities(asmeasure(Poisson(1000f0)), x), Float32[0, 9, 10, 970, 1000, 1030])
+        for T in (Float32, Float64), p in (zero(T), one(T))
+            m = asmeasure(Binomial(1000, p))
+            counts = Reactant.to_rarray(Int32[0, 825, 1000])
+            expected = iszero(p) ? T[0, -Inf, -Inf] : T[-Inf, -Inf, 0]
+            @test Array(@jit(logdensityof.(Ref(m), counts))) == expected
+        end
         # Tails of the Float32 kernels:
         test_traced(p -> transport_to(asmeasure(Cauchy(0f0, 1f0)), StdUniform()).(p), Float32[1f-30, 1f-9, 0.3, 0.5, 0.7, 1 - 6f-8])
         test_traced(x -> logdensities(asmeasure(Logistic(0f0, 1f0)), x), Float32[-floatmax(Float32), -80, 0, 80, floatmax(Float32)])

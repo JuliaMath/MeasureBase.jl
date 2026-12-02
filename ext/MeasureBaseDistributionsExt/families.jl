@@ -79,18 +79,27 @@ end
 
 # Log-density of the beta distribution at `0 <= x <= 1`:
 @inline function _beta_logd(α, β, x)
-    direct = _clog(α - 1, x) + _clog1m(β - 1, x) - MeasureBase._positive_logbeta(α, β)
     concentrated = min(α, β) >= _concentrated
-    concentrated === false && return direct
-    a, b = _atleast_concentrated(α), _atleast_concentrated(β)
+    MeasureBase._select(concentrated,
+        () -> _beta_concentrated_logd(_atleast_concentrated(α), _atleast_concentrated(β), x),
+        () -> _clog(α - 1, x) + _clog1m(β - 1, x) - MeasureBase._positive_logbeta(α, β))
+end
+
+@inline function _beta_concentrated_logd(a, b, x)
     n = a + b
-    inside = (x > 0) & (x < 1)
-    xc = ifelse(inside, x, one(x) / 2)
-    nx, ny = n * xc, n * (1 - xc)
-    u, v = (nx - a) / a, (ny - b) / b
-    expanded = a * _log1pmx_of(u, nx / a) + b * _log1pmx_of(v, ny / b) - log(xc) - log1p(-xc) +
-        (log(a) + log(b) - log(n) - log2π) / 2 - (_stirling_err(a) + _stirling_err(b) - _stirling_err(n))
-    ifelse(concentrated, ifelse(inside, expanded, oftype(expanded, -Inf)), direct)
+    inside = !(_iszero_value(x) | _iszero_value(1 - x))
+    terms = MeasureBase._select(inside, () -> begin
+        xc = ifelse(inside, x, one(x) / 2)
+        nx, ny = n * xc, n * (1 - xc)
+        u, v = (nx - a) / a, (ny - b) / b
+        a * _log1pmx_of(u, nx / a) + b * _log1pmx_of(v, ny / b) - log(xc) - log1p(-xc)
+    end, () -> begin
+        # In a subnormal tail, take the logarithm before scaling the probability.
+        z = ifelse(inside, one(x) / 2, x)
+        MeasureBase._beta_tail_logs(a, b, z) + a * log1p(b / a) + b * log1p(a / b)
+    end)
+    terms + (log(a) + log(b) - log(n) - log2π) / 2 -
+        (_stirling_err(a) + _stirling_err(b) - _stirling_err(n))
 end
 
 # Log-probability of the Poisson distribution at `|k|`:
@@ -170,8 +179,8 @@ end
 end
 @inline _family_insupport(::Gamma, x) = x >= 0
 
-@inline _family_logd(d::Beta, x) = _beta_logd(d.α, d.β, _unit_clamp(x))
-@inline _family_insupport(::Beta, x) = (0 <= x) & (x <= 1)
+@inline _family_logd(d::Beta, x) = _beta_logd(d.α, d.β, ifelse(_family_insupport(d, x), x, _unit_clamp(x)))
+@inline _family_insupport(::Beta, x) = (floor(x) >= 0) & (ceil(x) <= 1)
 
 @inline _family_logd(d::Poisson, x) = _poisson_logd(d.λ, x)
 @inline _family_insupport(::Poisson, x) = (x >= 0) & (x == floor(x))
@@ -197,7 +206,8 @@ end
         c = binomial(n, Int(x))
         return log(one(p) * c) + x * log(p) + (n - x) * log1p(-p)
     end
-    k = ifelse(_family_insupport(d, x), x, zero(x)) + zero(p)
+    # Keep the observation's tangent independent of the success probability.
+    k = ifelse(_family_insupport(d, x), x, zero(x)) + zero(eps(float(typeof(p))))
     first, last = iszero(k), k == n
     edge = first | last
     MeasureBase._select(edge,

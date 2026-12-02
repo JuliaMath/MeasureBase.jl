@@ -41,15 +41,23 @@ const _derivatives = (
                 @test derivative(f, θ) == slope
             end
         end
+        # An interior count has zero mass at either probability endpoint.
+        for (n, k) in ((14, 5), (21, 10)), (p, slope) in ((0.0, Inf), (1.0, -Inf))
+            f(q) = ld(Binomial(n, q; check_args = false), k)
+            @test f(p) == -Inf
+            for derivative in _derivatives
+                @test derivative(f, p) == slope
+            end
+        end
         for T in (Float32, Float64)
-            for (n, k, p) in ((5, 2, T(0.25)), (100_000, 30_000, T(0.3)))
+            for (n, k, p) in ((5, 2, T(0.25)), (21, 10, nextfloat(zero(T))), (100_000, 30_000, T(0.3)))
                 q = BigFloat(p)
                 reference = loggamma(big(n + 1.0)) - loggamma(big(k + 1.0)) - loggamma(big(n - k + 1.0)) +
                     k * log(q) + (n - k) * log1p(-q)
                 @test ld(Binomial(n, p), k) isa T
                 @test ld(Binomial(n, p), k) ≈ T(reference) rtol = 16eps(T)
             end
-            for (r, k, p) in ((T(2.5), 3, T(0.4)), (T(100_000), 50_000, T(2 / 3)))
+            for (r, k, p) in ((T(2.5), 3, T(0.4)), (T(9), 10, nextfloat(zero(T))), (T(100_000), 50_000, T(2 / 3)))
                 a, q = BigFloat(r), BigFloat(p)
                 reference = loggamma(a + k) - loggamma(a) - loggamma(big(k + 1.0)) + a * log(q) + k * log1p(-q)
                 @test ld(NegativeBinomial(r, p), k) isa T
@@ -60,6 +68,18 @@ const _derivatives = (
             @test ld(Binomial(0, T(1)), 0) === zero(T)
             for d in (Binomial(5, T(0.3)), Geometric(T(0.5)), NegativeBinomial(T(2), T(0.3)))
                 @test logdensities(asmeasure(d), T[-1, 0.5, Inf]) == fill(-T(Inf), 3)
+            end
+        end
+    end
+
+    @testset "concentrated Beta boundary scores" begin
+        a, b = 13.5, 21.3
+        score(v) = logdensityof(asmeasure(Beta(v[1], v[2]; check_args = false)), v[3])
+        for x in (0.0, nextfloat(0.0), 1.0)
+            expected = (log(x) + digamma(a + b) - digamma(a), log1p(-x) + digamma(a + b) - digamma(b),
+                (a - 1) / x - (b - 1) / (1 - x))
+            for derivative in _derivatives
+                @test all(isapprox.(derivative(score, [a, b, x]), expected; rtol = 32eps()))
             end
         end
     end

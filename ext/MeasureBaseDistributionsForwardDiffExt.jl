@@ -96,6 +96,18 @@ const _Dual = ForwardDiff.Dual
 
 @inline _isdual(::Type{D}, xs...) where {D<:_Dual} = any(x -> x isa D, xs)
 
+# A zero directional component contributes zero even when its partial derivative is infinite.
+@inline function MeasureBase._beta_tail_logs(::Type{D}, a, b, x) where {D<:_Dual}
+    av, bv, xv = _value(D, a), _value(D, b), _value(D, x)
+    v = MeasureBase._beta_tail_logs(av, bv, xv)
+    slopes = (log(xv), log1p(-xv), (av - 1) / xv - (bv - 1) / (1 - xv))
+    parts = map(slopes, (a, b, x)) do s, y
+        y isa D || return nothing
+        ForwardDiff.Partials(map(t -> iszero(t) ? zero(t) : t * s, ForwardDiff.partials(y).values))
+    end
+    D(v, reduce(_add_partials, parts))
+end
+
 # The dual number with the given value and the partials ∑ᵢ ∂ᵢ ẋᵢ over the
 # arguments xᵢ with partials ẋᵢ of the tag:
 @inline function _chain(::Type{_Dual{T}}, value, ∂s::Tuple, xs::Tuple) where {T}

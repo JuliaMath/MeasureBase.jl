@@ -6,6 +6,10 @@ using LogExpFunctions: log1pmx
 # The Enzyme extension differentiates this normalization through its shape scores.
 _positive_logbeta(a, b) = logbeta(a, b)
 
+# The two variable logarithms in a concentrated Beta tail, where a and b exceed one.
+@inline _beta_tail_logs(a, b, x) = _beta_tail_logs(_dualtag(a, b, x), a, b, x)
+@inline _beta_tail_logs(::Type{Nothing}, a, b, x) = (a - 1) * log(x) + (b - 1) * log1p(-x)
+
 # Derivatives of the regularized incomplete gamma and beta functions with
 # respect to their shape parameters. The power series and continued
 # fractions of the functions are differentiated term by term, following
