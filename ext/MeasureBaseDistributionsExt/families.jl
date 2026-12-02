@@ -96,9 +96,11 @@ end
 @inline function _poisson_logd(λ, k)
     kf = abs(k) + zero(float(λ))
     direct = _clog(kf, λ) - λ - loggamma(kf + 1)
+    concentrated = (kf >= _concentrated) & (λ >= _concentrated)
+    concentrated === false && return direct
     kc, λc = _atleast_concentrated(kf), _atleast_concentrated(λ)
     expanded = kc * _log1pmx_of((λc - kc) / kc, λc / kc) - (log(kc) + log2π) / 2 - _stirling_err(kc)
-    ifelse((kf >= _concentrated) & (λ >= _concentrated), expanded, direct)
+    ifelse(concentrated, expanded, direct)
 end
 
 # Constants stay irrational, so that they take the precision of the variates
