@@ -8,7 +8,7 @@
 # Column batches: flat batches as `(n, :)` matrices, single variates stay
 # vectors. Reductions over the columns give arrays over the batch
 # dimensions, numbers for single variates.
-@inline _as_columns(x::AbstractVector) = x
+@inline _as_columns(x::AbstractVecOrMat) = x
 @inline _as_columns(X::AbstractArray) = reshape(X, (size(X, 1), prod(Base.tail(size(X)))))
 @inline _from_columns(y::AbstractVector, ::AbstractVector) = y
 @inline _from_columns(Y::AbstractMatrix, X::AbstractArray) = reshape(Y, (size(Y, 1), Base.tail(size(X))...))
@@ -17,6 +17,7 @@
 @inline _column_all(z::AbstractVector) = all(z)
 @inline _column_all(Z::AbstractMatrix) = vec(all(Z; dims = 1))
 @inline _batch_results(r::Number, ::AbstractVector) = r
+@inline _batch_results(r::AbstractVector, ::AbstractMatrix) = r
 @inline _batch_results(r::AbstractVector, X::AbstractArray) = reshape(r, Base.tail(size(X)))
 @inline _rows(z::AbstractVector, r) = view(z, r)
 @inline _rows(Z::AbstractMatrix, r) = view(Z, r, :)
@@ -25,6 +26,129 @@
 @inline _nan_columns(Z::AbstractArray, ins) = ifelse.(_as_row(ins), Z, eltype(Z)(NaN))
 @inline _as_row(ins::Bool) = ins
 @inline _as_row(ins::AbstractVector) = reshape(ins, 1, :)
+
+# Multinomial coefficients and probabilities are evaluated at the joint precision.
+function _multinomial_max(n, x)
+    # Below 2^53 subtraction of nonnegative integer counts is exact in Float64.
+    if eltype(x) <: Base.IEEEFloat && n < maxintfloat(Float64)
+        return trunc(Int, _multinomial_maximum(x, Float64(n)))
+    end
+    _multinomial_maximum(x, n)
+end
+function _multinomial_maximum(x, remaining)
+    largest = zero(remaining)
+    for k in x
+        v = floor(k)
+        v == ceil(k) && 0 <= v <= remaining || return -one(remaining)
+        c = oftype(remaining, v)
+        remaining -= c
+        largest = max(largest, c)
+    end
+    iszero(remaining) ? largest : -one(remaining)
+end
+
+@inline function _multinomial_poisson(s, logs, p, k)
+    # The integer residual is zero at each count. Its derivative preserves
+    # the fixed-trial-count continuation of the log-factorial formula.
+    _poisson_logd(s * p, k) - (k - round(k)) * logs
+end
+
+@inline _multinomial_logfactorial(k) = loggamma(k + 1)
+
+# The factorials cancel at a vertex. Evaluate their zero difference in
+# each cell so scalar and array kernels also retain the same count tangent.
+@inline _multinomial_vertex(k, p) =
+    (_multinomial_logfactorial(round(k)) - _multinomial_logfactorial(k)) + _clog(k, p)
+
+function _multinomial_point(T, n, p, x)
+    kmax = _multinomial_max(n, x)
+    kmax < 0 && return T(-Inf)
+    iszero(kmax) && return zero(T)
+    s = T(n)
+    C = promote_type(eltype(x), typeof(eps(T)))
+    if kmax == n
+        score = zero(s)
+        for i in eachindex(x, p)
+            score += _multinomial_vertex(C(x[i]), T(p[i]))
+        end
+        return score
+    elseif kmax >= _concentrated && typeof(eps(T)) <: Base.IEEEFloat
+        # Conditioning independent Poisson counts on their total leaves the raw
+        # probability normalization as a correction to the logarithm.
+        logs = log(s)
+        joint, hi, lo = zero(s), zero(s), zero(s)
+        u = eps(float(T))
+        for i in eachindex(x, p)
+            q = T(p[i])
+            h = round(q / u) * u
+            hi += h
+            lo += q - h
+            joint += _multinomial_poisson(s, logs, q, T(x[i]))
+        end
+        return (joint - _poisson_logd(s, s)) + s * ((hi - 1) + lo)
+    end
+    # Compensate the block totals before cancellation with the log factorial of n.
+    terms, residual = zero(s), zero(s)
+    for block in Iterators.partition(eachindex(x, p), 32)
+        subtotal = zero(s)
+        for i in block
+            k = C(x[i])
+            subtotal += _clog(k, T(p[i])) - _multinomial_logfactorial(k)
+        end
+        y = subtotal - residual
+        next = terms + y
+        residual = isfinite(next) ? (next - terms) - y : zero(s)
+        terms = next
+    end
+    (_multinomial_logfactorial(s) + terms) - residual
+end
+
+# Saturation keeps an oversize or invalid column distinct from every legal Int trial count.
+@inline _multinomial_add(a, b) = min(a, typemax(UInt) - b) + b
+Base.reduce_empty(::typeof(_multinomial_add), ::Type{UInt}) = UInt(0)
+@inline function _multinomial_count(k, n)
+    valid = (k == floor(k)) & (k >= 0) & (k <= n)
+    ifelse(valid, ceil(UInt, ifelse(valid, k, zero(k))), typemax(UInt))
+end
+_multinomial_total(C::AbstractVector) = reduce(_multinomial_add, C; init = UInt(0))
+_multinomial_total(C::AbstractMatrix) = vec(reduce(_multinomial_add, C; dims = 1, init = UInt(0)))
+_multinomial_valid(n, C) = (_multinomial_total(_multinomial_count.(C, n)) .== unsigned(n)) .& (n >= 0)
+_multinomial_host(C) = eltype(C) <: Real && MeasureBase._is_host_array(C)
+
+function _dist_insupportof(m, d::Distributions.Multinomial, x::AbstractVector)
+    length(x) == length(d) || return false
+    n = Distributions.ntrials(d)
+    _multinomial_host(x) ? _multinomial_max(n, x) >= 0 : _multinomial_valid(n, x)
+end
+
+function MeasureBase._multinomial_logpdf(n, p::AbstractVector, X::AbstractArray)
+    C = _as_columns(X)
+    T = float(promote_type(eltype(p), eltype(C)))
+    R = promote_type(T, Float32)
+    scores = _multinomial_columns(R, n, p, C)
+    _batch_results(R === T ? scores : T.(scores), X)
+end
+function _multinomial_columns(T, n, p, C)
+    size(C, 1) == length(p) || return _masked(T.(_column_sums(float, C)), false)
+    if _multinomial_host(C) && _multinomial_host(p)
+        C isa AbstractVector && return _multinomial_point(T, n, p, C)
+        return _multinomial_point.(T, n, Ref(p), eachcol(C))
+    end
+    valid = _multinomial_valid(n, C)
+    mask = C isa AbstractVector ? valid : reshape(valid, 1, :)
+    counts = ifelse.(mask, T.(C), zero(T))
+    s = T(max(n, 1))
+    terms = _column_sums(identity, _multinomial_poisson.(s, log(s), T.(p), counts))
+    concentrated = (terms .- _poisson_logd(s, s)) .+ s .* _simplex_mass_offset(p, s)
+    vertex = _column_sums(identity, _multinomial_vertex.(counts, T.(p)))
+    scores = ifelse.(_column_sums(!iszero, counts) .<= 1, vertex, concentrated)
+    _masked(scores, valid)
+end
+
+_dist_logdensity(d::Distributions.Multinomial, X::AbstractArray) = MeasureBase._multinomial_logpdf(Distributions.ntrials(d), Distributions.probs(d), X)
+
+MeasureBase.logdensityof_impl(m::AsMeasure{<:Distributions.Multinomial}, x::AbstractVector) = _dist_logdensity(m.obj, x)
+_masked_batch_logpdf(m::AsMeasure{<:Distributions.Multinomial}, X::AbstractArray, ::Val{1}) = _dist_logdensity(m.obj, X)
 
 
 # Multivariate normal: densities via the Cholesky factor of the covariance.

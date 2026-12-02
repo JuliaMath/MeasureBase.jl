@@ -84,6 +84,63 @@ const _derivatives = (
         @test logdensities(m, [2.0, 0.5, 5.0]) ≈ [log(Float64(p[2])), -Inf, -Inf]
     end
 
+    @testset "Multinomial precision and count totals" begin
+        reference(p, x, n) = loggamma(BigFloat(n) + 1) + sum(zip(p, x)) do (q, k)
+            iszero(k) ? zero(BigFloat) : k * log(BigFloat(q)) - loggamma(BigFloat(k) + 1)
+        end
+        p = Float32[0.17, 0.31, 0.52]
+        x = Float64[2, 1, 3]
+        m = asmeasure(Multinomial(6, p))
+        @test logdensityof(m, x) isa Float64
+        @test logdensityof(m, x) ≈ Float64(reference(p, x, 6)) rtol = 4eps()
+        @test logdensity_def(m, x) == logdensityof(m, x)
+        @test logdensities(m, hcat(x, [3, 1, 3])) ≈ [logdensityof(m, x), -Inf]
+        for T in (Float32, Float64)
+            p = T[1/8, 3/8, 1/2]
+            n = 2^24
+            x = n .* p
+            m = asmeasure(Multinomial(n, p))
+            for counts in (x, x .+ [2048, 0, -2048])
+                @test logdensityof(m, counts) ≈ T(reference(p, counts, n)) rtol = 8eps(T)
+            end
+            q = prevfloat(one(T))
+            for n in (1, 6, 10, 2^24)
+                edge = asmeasure(Multinomial(n, T[q, 1 - q]))
+                @test logdensityof(edge, T[n, 0]) ≈ n * log(q) rtol = 4eps(T)
+                @test logdensityof(asmeasure(Multinomial(n, T[1, 0])), T[n, 0]) == zero(T)
+            end
+            for n in (2^24, Base.Sys.WORD_SIZE == 64 ? Int(2)^53 : 2^30)
+                edge = asmeasure(Multinomial(n, T[0.5, 0.5]))
+                valid, invalid = T[n, 0], T[n, 1]
+                @test MeasureBase.insupportof(edge, valid)
+                @test !MeasureBase.insupportof(edge, invalid)
+                @test logdensityof(edge, invalid) == -Inf
+                @test logdensities(edge, hcat(valid, invalid)) == [logdensityof(edge, valid), -Inf]
+            end
+        end
+        for n in (0, 6, 48)
+            counts = [0, n ÷ 2, n ÷ 2]
+            probs = [0.0, 0.25, 0.75]
+            data = hcat(counts, counts + [1, 0, 0])
+            density(p) = logdensities(asmeasure(Multinomial(n, p; check_args = false)), data)
+            for derivative in _derivatives
+                @test derivative(p -> density(p)[1], probs) ≈ [0, 2n, 2n/3]
+                @test iszero(derivative(p -> density(p)[2], probs))
+            end
+        end
+        xzero = [1, 2, 3]
+        at_zero(p) = asmeasure(Multinomial(6, [p, 0.3, 0.7]; check_args = false))
+        @test MeasureBase.insupportof(at_zero(0.0), xzero)
+        @test logdensityof(at_zero(0.0), xzero) == -Inf
+        for derivative in _derivatives
+            @test derivative(p -> logdensityof(at_zero(p), xzero), 0.0) == Inf
+        end
+        p16 = Float16[1/8, 3/8, 1/2]
+        n = 2^16
+        counts = [n ÷ 8, 3n ÷ 8, n ÷ 2]
+        @test logdensityof(asmeasure(Multinomial(n, p16)), counts) === Float16(reference(p16, counts, n))
+    end
+
     @testset "concentrated Beta boundary scores" begin
         a, b = 13.5, 21.3
         score(v) = logdensityof(asmeasure(Beta(v[1], v[2]; check_args = false)), v[3])

@@ -184,6 +184,7 @@ function _beta_quantile_pair end
 function _gamma_logpdf end
 function _beta_logpdf end
 function _dirichlet_logpdf end
+function _multinomial_logpdf end
 function _gamma_cdf_impl end
 function _gamma_ccdf_impl end
 function _gamma_quantile_impl end

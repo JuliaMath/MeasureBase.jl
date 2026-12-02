@@ -19,7 +19,7 @@ using StructArrays: StructArray
 using Statistics: mean
 using ArraysOfArrays: VectorOfSimilarVectors, sliced, flatview
 using Distributions: Normal, Uniform, Exponential, Logistic, Cauchy, Laplace, LogNormal, Weibull, Gamma, Beta
-using Distributions: Poisson, Bernoulli, Binomial, MvNormal, Dirichlet, logpdf
+using Distributions: Poisson, Bernoulli, Binomial, Multinomial, MvNormal, Dirichlet, logpdf
 using MeasureBase.InverseFunctions: inverse
 using MeasureBase.HeterogeneousComputing: get_compute_unit, rootrng
 
@@ -252,6 +252,15 @@ _plain(x::Number) = Float64(x)
         end
         test_traced(x -> logdensities(asmeasure(Poisson(2.7)), x), Float64.(rand(Poisson(2.7), 10)))
         test_traced(x -> logdensities(asmeasure(Poisson(1000f0)), x), Float32[0, 9, 10, 970, 1000, 1030])
+        n = 2^24
+        p = Float32[prevfloat(1f0), 1f0 - prevfloat(1f0)]
+        multinomial = asmeasure(Multinomial(n, p))
+        for T in (Int32, Float32)
+            X = T[n n; 0 1]
+            test_traced(x -> logdensities(multinomial, x), X)
+            test_traced(x -> MeasureBase.insupportof(multinomial, x), X[:, 2])
+            test_traced((q, x) -> MeasureBase._multinomial_logpdf(n, q, x), p, X)
+        end
         for T in (Float32, Float64), p in (zero(T), one(T))
             m = asmeasure(Binomial(1000, p))
             counts = Reactant.to_rarray(Int32[0, 825, 1000])
