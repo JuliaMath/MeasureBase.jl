@@ -2,6 +2,24 @@
 
 import Enzyme
 
+@testset "Enzyme batched Dirichlet observation scores" begin
+    batch(m, x) = sum(MeasureBase.logdensities(m, x))
+    for T in (Float32, Float64), α in (T[1, 2, 3], T[100, 200, 300])
+        m = asmeasure(Dirichlet(α))
+        x = repeat(α ./ sum(α), 1, 2)
+        expected = (α .- 1) ./ x
+        dx = zero(x)
+        Enzyme.autodiff(
+            Enzyme.Reverse, batch, Enzyme.Active, Enzyme.Const(m), Enzyme.Duplicated(x, dx),
+        )
+        @test dx ≈ expected rtol=30eps(T)
+        forward = first(Enzyme.autodiff(
+            Enzyme.Forward, batch, Enzyme.Duplicated, Enzyme.Const(m), Enzyme.Duplicated(x, one.(x)),
+        ))
+        @test forward ≈ sum(expected) rtol=30eps(T)
+    end
+end
+
 @testset "Enzyme count endpoint derivatives" begin
     for (d, x, p, slope) in (
         (p -> Bernoulli(p; check_args = false), 0, 0.0, -1.0),

@@ -223,6 +223,52 @@ const _derivatives = (
         expected = Float32(ref(beta_ref, a, a, 0.5f0))
         @test logdensityof(d, midpoint) ≈ expected rtol=2eps(Float32)
         @test logdensities(d, hcat(midpoint, midpoint)) ≈ fill(expected, 2) rtol=2eps(Float32)
+        function dirichlet_ref(α, x)
+            a, y = BigFloat.(α), BigFloat.(x)
+            terms = map((ai, yi) -> ai == 1 ? zero(yi) : (ai - 1) * log(yi), a, y)
+            loggamma(sum(a)) - sum(loggamma, a) + sum(terms)
+        end
+        # Compare the represented coordinates, including their sum's low
+        # bits for asymmetric shapes, and both sides of the expansion.
+        for T in (Float32, Float64), α in (
+            T[3, 5, 7], T[5, 10, 15], fill(T(250), 4), fill(T(1e15), 4),
+            T[0.5, 100, 400], T[1000, 1300, 1700], T[2e6, 3e6, 7e6],
+        )
+            x = α ./ sum(α)
+            m = asmeasure(Dirichlet(α))
+            for y in (x, reverse(x))
+                expected = dirichlet_ref(α, y)
+                @test logdensityof(m, y) isa T
+                @test logdensityof(m, y) ≈ expected atol=16eps(T)*max(1, abs(expected))
+                @test logdensities(m, hcat(y, y)) ≈ fill(T(expected), 2) rtol=16eps(T)
+                @test ForwardDiff.gradient(z -> logdensityof(m, z), y) ≈ (α .- 1) ./ y rtol=16eps(T)
+            end
+        end
+        for α in (Float32[0.7, 1.5, 2.2], Float32[200, 300, 500])
+            x = [0.2, 0.3, 0.5]
+            @test logdensityof(asmeasure(Dirichlet(α)), x) ≈ dirichlet_ref(α, x) rtol=16eps()
+        end
+        α = Float32[7.113917e6, 3.5608822e6, 1.0430871e7]
+        x = Float32[0.33695292, 0.16885243, 0.49419463]
+        @test logdensityof(asmeasure(Dirichlet(α)), x) ≈ dirichlet_ref(α, x) rtol=8eps(Float32)
+        x = [0.0, 0.25, 0.75]
+        for a in (0.5, 1.0, 2.0)
+            α = [a, 100.0, 300.0]
+            @test logdensityof(asmeasure(Dirichlet(α)), x) ≈ dirichlet_ref(α, x)
+        end
+        @test logdensityof(asmeasure(Dirichlet(Float32[1, 200])), [0, 1]) isa Float32
+        α = BigFloat[100, 200, 300]
+        x = α ./ sum(α)
+        @test logdensityof(asmeasure(Dirichlet(α)), x) ≈ dirichlet_ref(α, x) rtol=256eps(BigFloat)
+        for T in (Float32, Float64)
+            a = T[100, 200, 300]
+            X = T[0.2 0.1; 0.3 0.2; 0.5 0.7]
+            f(a, X) = sum(logdensities(asmeasure(Dirichlet(a)), X))
+            da, dX = Zygote.gradient(f, a, X)
+            expected = vec(sum(log.(X); dims=2)) .+ size(X,2) .* (digamma(sum(a)) .- digamma.(a))
+            @test da ≈ expected rtol=30eps(T) atol=40eps(T)
+            @test dX ≈ (a .- 1) ./ X rtol=30eps(T)
+        end
         for T in (Float32, Float64), s in (10, 1e3, 1e5, 1e7), z in (-3, 0, 2)
             tol = 16 * sqrt(s) * eps(T)
             α, θ = T(s), T(1.5)

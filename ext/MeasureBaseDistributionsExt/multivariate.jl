@@ -179,21 +179,111 @@ _adapt_cov(to, Σ::PDMats.ScalMat) = Σ
 # orientation is FlatPPL's: the break fractions `z_i ~ Beta(α_i, Σ_{j>i} α_j)`
 # give `x_i = z_i * (1 - Σ_{j<i} x_j)`.
 
+# The input coordinates need only sum to one up to the simplex tolerance.
+# Split each coordinate on the lattice of spacing eps(1). The high parts
+# of a simplex point then sum exactly in any order, including on devices.
+function _simplex_mass_offset(X, s)
+    u = eps(float(promote_type(typeof(s), eltype(X))))
+    hi = round.(X ./ u) .* u
+    (_column_sums(identity, hi) .- 1) .+ _column_sums(identity, X .- hi)
+end
+
+# The change in the Gamma(a,1) log density from a to s*x. Close to the
+# mean it is (a-1)*(log1p(t)-t)-t for t=(s*x-a)/a.
+@inline _dirichlet_delta(s, x, a) = muladd(s, x, -a)
+@inline _dirichlet_delta(s::T, x::T, a::T) where {T<:Union{Float32,Float64}} = fma(s, x, -a)
+@inline function _dirichlet_deviance(a, s, x)
+    y = s * abs(x)
+    δ = _dirichlet_delta(s, abs(x), a)
+    t = δ / a
+    r = y / a
+    near = abs(t) < one(t) / 4
+    near === true && return (a - 1) * _log1pmx_of(t, r) - t
+    c = a - 1
+    finite = isfinite(r)
+    logratio = finite === true ? _clog(c, r) :
+        _clog(c, ifelse(finite, r, y)) - ifelse(finite, zero(a), _clog(c, a))
+    direct = logratio - δ
+    near === false && return direct
+    tn, rn = ifelse(near, t, zero(t)), ifelse(near, r, one(r))
+    ifelse(near, (a - 1) * _log1pmx_of(tn, rn) - tn, direct)
+end
+
+# If independent unit Gamma variates are written as s*x_i, their joint
+# density is the Dirichlet density times Gamma(sum(α),1) at s, divided by
+# s^(K-1). Choosing s=sum(α) puts the Gamma factors near their means.
+# The exponential correction accounts for the stored sum of the x_i.
+function _concentrated_dirichlet_logd(α, s, X)
+    kernel = _column_sums(identity, _dirichlet_deviance.(α, s, X))
+    normalizer = _dirichlet_at_mean(α, s)
+    (kernel .+ normalizer) .+ s .* _simplex_mass_offset(X, s)
+end
+
+_dirichlet_at_mean(α, s) =
+    (length(α) - 1) * log(s) + sum(a -> _gamma_logd(a, a), α) - _gamma_logd(s, s)
+
+# Accumulate each host column in one pass without allocating the high and
+# low parts or a separate log-density array for every component.
+function _concentrated_dirichlet_logd(α::StridedVector{<:AbstractFloat}, s, X::StridedMatrix{<:AbstractFloat})
+    normalizer = _dirichlet_at_mean(α, s)
+    u = eps(float(promote_type(typeof(s), eltype(X))))
+    _dirichlet_column.(Ref(α), s, normalizer, u, eachcol(X))
+end
+
+function _dirichlet_column(α, s, normalizer, u, x)
+    kernel = zero(normalizer)
+    hi, lo = zero(u), zero(u)
+    for i in eachindex(α, x)
+        y = x[i]
+        h = round(y / u) * u
+        hi += h
+        lo += y - h
+        kernel += _dirichlet_deviance(α[i], s, y)
+    end
+    (kernel + normalizer) + s * ((hi - 1) + lo)
+end
+
+_dirichlet_logbeta(α, s, ::Nothing) = sum(loggamma, α) - loggamma(s)
+_dirichlet_logbeta(α, s, logB) = logB
+
+function _dirichlet_logd(α, s, logB, X)
+    native = typeof(eps(float(eltype(α)))) <: Union{Float16,Float32,Float64}
+    concentrated = native && s >= _concentrated * length(α)
+    concentrated === true && return _concentrated_dirichlet_logd(α, s, X)
+    direct = _column_sums(identity, _clog.(α .- 1, abs.(X))) .- _dirichlet_logbeta(α, s, logB)
+    concentrated === false && return direct
+    ifelse.(concentrated, _concentrated_dirichlet_logd(α, s, X), direct)
+end
+
+_dirichlet_partype(P, X) = promote_type(P, typeof(eps(float(promote_type(P, eltype(X))))))
+
+function _dirichlet_logd(d::Dirichlet, X)
+    # A wider observation also requires the normalizer in that precision.
+    P = typeof(d.lmnB)
+    T = _dirichlet_partype(P, X)
+    if T !== P
+        α = T.(d.alpha)
+        return _dirichlet_logd(α, sum(α), nothing, X)
+    end
+    _dirichlet_logd(d.alpha, d.alpha0, d.lmnB, X)
+end
+
+# Traced concentration arrays cannot be stored in a Distributions.Dirichlet.
+function MeasureBase._dirichlet_logpdf(α::AbstractVector, X::AbstractArray)
+    Xc = _as_columns(X)
+    T = _dirichlet_partype(eltype(α), Xc)
+    a = eltype(α) === T ? α : T.(α)
+    ℓ = _dirichlet_logd(a, sum(a), nothing, Xc)
+    _batch_results(_masked(ℓ, _simplex_mask(Xc)), X)
+end
+
 for bhead in (:batched_logdensityof_impl, :batched_logdensity_def)
     @eval function MeasureBase.$bhead(m::DirichletMeasure, X::AbstractArray)
-        d = m.obj
         Xc = _as_columns(X)
-        # Near the mode of a concentrated law the log kernel and normalizer
-        # nearly cancel. Recompute both before rounding to the output type.
-        ℓ = if eps(float(typeof(d.lmnB))) >= eps(Float32) && d.alpha0 >= 1024
-            α = d.alpha .+ 0.0
-            logB = sum(loggamma, α) - loggamma(sum(α))
-            T = promote_type(typeof(d.lmnB), eltype(Xc))
-            T.(_column_sums(identity, _clog.(α .- 1, abs.(Xc))) .- logB)
-        else
-            _column_sums(identity, _clog.(d.alpha .- 1, abs.(Xc))) .- d.lmnB
-        end
-        _batch_results(_masked(ℓ, _simplex_mask(Xc)), X)
+        inside = _simplex_mask(Xc)
+        inside === false && return oftype(m.obj.lmnB + zero(eltype(X)), -Inf)
+        ℓ = _dirichlet_logd(m.obj, Xc)
+        _batch_results(inside === true ? ℓ : _masked(ℓ, inside), X)
     end
 end
 MeasureBase.logdensity_def(m::DirichletMeasure, x::AbstractVector) = MeasureBase.batched_logdensity_def(m, x)
