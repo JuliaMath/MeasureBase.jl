@@ -188,6 +188,11 @@ end
     n, p0 = Distributions.params(d)
     p = p0 + zero(x)
     n == 0 && return zero(float(p))
+    # Every coefficient through row 13 is exactly representable even in Float16.
+    if x isa Integer && n <= 13 && 0 < x < n
+        c = binomial(n, Int(x))
+        return log(one(p) * c) + x * log(p) + (n - x) * log1p(-p)
+    end
     k = ifelse(_family_insupport(d, x), x, zero(x)) + zero(p)
     first, last = iszero(k), k == n
     edge = first | last
