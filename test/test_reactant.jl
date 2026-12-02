@@ -135,6 +135,20 @@ _plain(x::Number) = Float64(x)
         end
         w, s = [-0.1, 0.2], [0.2, 0.3]
         @test Array(test_traced(scores, w, s)) ≈ w .- s .+ logdensityof(StdNormal(), 0.3)
+
+        positional = likelihoodof(θ -> weightedmeasure(θ[1] - θ[2], StdNormal()), 0.3)
+        pair_scores(w, s) = logdensityof.(Ref(positional), StructArray((w, s)))
+        function singleton_scores(x)
+            inner = StructArray((base = fill(StdNormal(), size(x)),))
+            likelihood = likelihoodof(θ -> θ.inner.base, sum(x))
+            return logdensityof.(Ref(likelihood), StructArray((inner = inner,)))
+        end
+        for x in (reshape(w, 1, 2), zeros(0, 2))
+            @test Array(test_traced(pair_scores, x, -x)) ≈ 2 .* x .+ logdensityof(StdNormal(), 0.3)
+            result = test_traced(singleton_scores, x)
+            @test axes(result) == axes(x)
+            @test Array(result) ≈ fill(logdensityof(StdNormal(), sum(x)), size(x))
+        end
     end
 
     @testset "captured Normal marginal arrays" begin

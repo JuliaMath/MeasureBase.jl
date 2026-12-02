@@ -997,7 +997,7 @@ end
 
 function _rebuild_expr(::Type{SA}, i::Int) where {T,N,C,SA<:StructArray{T,N,C}}
     args = Any[]
-    for CT in C.parameters[2].parameters
+    for CT in fieldtypes(C)
         if CT <: StructArray
             e, i = _rebuild_expr(CT, i)
             push!(args, e)
@@ -1028,7 +1028,10 @@ end
     Broadcast.instantiate(Broadcast.broadcasted(g, mar, X))
 end
 @inline function _marginal_broadcast(g::G, mar::StructArray, X) where {G}
-    Broadcast.instantiate(Broadcast.broadcasted(_WithElement{typeof(mar)}(g), _leaf_columns(mar)..., X))
+    cols = _leaf_columns(mar)
+    # A lazy column preserves the batch axes when all fields are singleton.
+    isempty(cols) && (cols = (Fill(false, axes(mar)),))
+    Broadcast.instantiate(Broadcast.broadcasted(_WithElement{typeof(mar)}(g), cols..., X))
 end
 
 Adapt.adapt_structure(to, μ::ProductMeasure) = ProductMeasure(Adapt.adapt(to, marginals(μ)))
