@@ -127,6 +127,14 @@ _plain(x::Number) = Float64(x)
     @testset "parameter batches" begin
         ℒ = likelihoodof(θ -> weightedmeasure(θ.w, StdNormal()), 0.3)
         test_traced((w, s) -> logdensityof.(Ref(ℒ), StructArray((w = w, s = s))), randn(5), rand(5))
+
+        nested = likelihoodof(θ -> weightedmeasure(θ.w - θ.inner.s, θ.inner.base), 0.3)
+        function scores(w, s)
+            inner = StructArray((base = fill(StdNormal(), size(s)), s = s))
+            return logdensityof.(Ref(nested), StructArray((w = w, inner = inner)))
+        end
+        w, s = [-0.1, 0.2], [0.2, 0.3]
+        @test Array(test_traced(scores, w, s)) ≈ w .- s .+ logdensityof(StdNormal(), 0.3)
     end
 
     @testset "captured Normal marginal arrays" begin

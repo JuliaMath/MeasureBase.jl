@@ -995,10 +995,6 @@ end
 @inline _leaf_columns_of(c::StructArray) = _leaf_columns(c)
 @inline _leaf_columns_of(c::AbstractArray{T}) where {T} = Base.issingletontype(T) ? () : (c,)
 
-@generated function _rebuild_element(::Type{SA}, vals::Tuple) where {SA<:StructArray}
-    expr, _ = _rebuild_expr(SA, 1)
-    return expr
-end
 function _rebuild_expr(::Type{SA}, i::Int) where {T,N,C,SA<:StructArray{T,N,C}}
     args = Any[]
     for CT in C.parameters[2].parameters
@@ -1013,6 +1009,11 @@ function _rebuild_expr(::Type{SA}, i::Int) where {T,N,C,SA<:StructArray{T,N,C}}
         end
     end
     return :(constructorof($T)($(args...))), i
+end
+
+@generated function _rebuild_element(::Type{SA}, vals::Tuple) where {SA<:StructArray}
+    expr, _ = _rebuild_expr(SA, 1)
+    return expr
 end
 
 struct _WithElement{SA,G} <: Function
