@@ -135,6 +135,14 @@ const _derivatives = (
         for derivative in _derivatives
             @test derivative(p -> logdensityof(at_zero(p), xzero), 0.0) == Inf
         end
+        columns = [0 1 1; 3 3 2; 3 3 3]
+        scores(p) = logdensities(asmeasure(Multinomial(6, p; check_args = false)), columns)
+        p = [0.0, 0.3, 0.7]
+        for derivative in _derivatives
+            for (j, expected) in enumerate(([0.0, 10.0, 30/7], zeros(3), [Inf, 20/3, 30/7]))
+                @test all(isapprox.(derivative(q -> scores(q)[j], p), expected))
+            end
+        end
         p16 = Float16[1/8, 3/8, 1/2]
         n = 2^16
         counts = [n ÷ 8, 3n ÷ 8, n ÷ 2]

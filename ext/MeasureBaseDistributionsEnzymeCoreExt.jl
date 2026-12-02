@@ -13,6 +13,15 @@ using MeasureBase: _gamma_cdf_dshape, _beta_cdf_dshape
 using MeasureBase: _positive_logbeta, _digamma_diff
 using SpecialFunctions: digamma
 
+function EnzymeRules.augmented_primal(config, ::Const{typeof(MeasureBase._multinomial_logprob)}, ::Type{RT}, p::Union{Active,Const}) where {RT}
+    EnzymeRules.AugmentedReturn(EnzymeRules.needs_primal(config) ? log(p.val) : nothing, nothing, nothing)
+end
+EnzymeRules.reverse(config, ::Const{typeof(MeasureBase._multinomial_logprob)}, δ, tape, p::Const) = (nothing,)
+function EnzymeRules.reverse(config, ::Const{typeof(MeasureBase._multinomial_logprob)}, δ, tape, p::Active)
+    slope(d) = MeasureBase._multinomial_logprob_delta(d.val, p.val)
+    (δ isa Active ? slope(δ) : map(slope, δ),)
+end
+
 # For unequal shapes, subtracting two nearly equal digammas loses precision.
 function _logbeta_dshape(a, b, ψ)
     0 < b < a / 4 && return -_digamma_diff(promote(float(a), float(b))...)

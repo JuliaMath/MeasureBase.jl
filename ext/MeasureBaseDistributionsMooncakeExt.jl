@@ -18,6 +18,7 @@ using MeasureBase: _beta_cdf
 
 @zero_derivative MinimalCtx Tuple{typeof(_dist_params_numtype),Distribution}
 
+@from_rrule MinimalCtx Tuple{typeof(MeasureBase._multinomial_logprob),IEEEFloat}
 @from_rrule MinimalCtx Tuple{typeof(_gamma_cdf),IEEEFloat,IEEEFloat}
 @from_rrule MinimalCtx Tuple{typeof(_gamma_ccdf),IEEEFloat,IEEEFloat}
 @from_rrule MinimalCtx Tuple{typeof(_gamma_quantile),IEEEFloat,IEEEFloat}

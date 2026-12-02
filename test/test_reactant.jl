@@ -10,6 +10,7 @@
 
 using Test
 using Reactant
+import Enzyme
 using MeasureBase
 using MeasureBase: StdNormal, StdUniform, StdExponential, StdLogistic, Lebesgue, Dirac, asmeasure
 using MeasureBase: logdensities, logdensity_rel, weightedmeasure, superpose, restrict, mintegrate_exp
@@ -280,6 +281,28 @@ _plain(x::Number) = Float64(x)
         dir = Dirichlet([2.0, 3.0, 4.0, 1.5])
         md = asmeasure(dir)
         test_traced(X -> logdensities(md, X), rand(dir, 10))
+    end
+
+    @testset "selected Multinomial probability gradients" begin
+        p = Reactant.to_rarray([0.0, 0.3, 0.7])
+        X = Reactant.to_rarray([0.0 1.0 1.0; 3.0 3.0 2.0; 3.0 3.0 3.0])
+        function selected(q, x, mask)
+            scores = MeasureBase._multinomial_logpdf(6, q, x)
+            sum(ifelse.(mask, scores, zero(eltype(scores))))
+        end
+        gradient(q, x, mask) = first(Enzyme.gradient(
+            Enzyme.set_strong_zero(Enzyme.Reverse), selected, q, Enzyme.Const(x), Enzyme.Const(mask),
+        ))
+        m = asmeasure(Multinomial(6, [0.0, 0.3, 0.7]))
+        observed(x, mask) = sum(ifelse.(mask, logdensities(m, x), zero(eltype(x))))
+        observed_gradient(x, mask) = first(Enzyme.gradient(
+            Enzyme.set_strong_zero(Enzyme.Reverse), observed, x, Enzyme.Const(mask),
+        ))
+        for (j, expected) in enumerate(([0.0, 10.0, 30/7], zeros(3), [Inf, 20/3, 30/7]))
+            mask = Reactant.to_rarray([i == j for i in 1:3])
+            @test all(isapprox.(Array(@jit gradient(p, X, mask)), expected))
+            @test Array(@jit observed_gradient(X, mask))[1, 3] == (j == 3 ? -Inf : 0.0)
+        end
     end
 
     # Draws take the context with its Reactant RNG as an argument of the

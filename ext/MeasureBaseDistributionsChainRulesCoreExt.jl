@@ -10,6 +10,10 @@ using ChainRulesCore: NoTangent, ProjectTo, unthunk
 using MeasureBase: _dist_params_numtype
 using Distributions: Distribution
 
+function ChainRulesCore.rrule(::typeof(MeasureBase._multinomial_logprob), p::Real)
+    log(p), δ -> (NoTangent(), MeasureBase._multinomial_logprob_delta(unthunk(δ), p))
+end
+
 _dist_params_numtype_pullback(ΔΩ) = (NoTangent(), NoTangent())
 using MeasureBase: _gamma_cdf, _gamma_ccdf, _gamma_quantile, _gamma_cquantile, _beta_cdf_pair, _gamma_logpdf, _beta_logpdf
 using MeasureBase: _gamma_cdf_dshape, _beta_cdf_dshape, _beta_quantile_pair

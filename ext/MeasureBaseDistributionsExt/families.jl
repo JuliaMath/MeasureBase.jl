@@ -26,9 +26,9 @@ const _Families = Union{Normal,Uniform,Exponential,Logistic,Cauchy,Laplace,LogNo
 # `c * log(y)` for `y >= 0`, zero for `c == y == 0`. Only that endpoint is
 # guarded, so that the derivative with respect to `c` survives at `c == 0`.
 # Integer `y` take the float type of `c`:
-@inline function _clog(c, y)
+@inline function _clog(c, y, logarithm = log)
     u = y + zero(c)
-    c * log(ifelse(_iszero_value(c) & _iszero_value(u), one(u), u))
+    c * logarithm(ifelse(_iszero_value(c) & _iszero_value(u), one(u), u))
 end
 # `c * log(1 - x)` for `x <= 1`, zero for `c == 0, x == 1`:
 @inline function _clog1m(c, x)
@@ -103,13 +103,13 @@ end
 end
 
 # Log-probability of the Poisson distribution at `|k|`:
-@inline function _poisson_logd(λ, k)
+@inline function _poisson_logd(λ, k, logarithm = log)
     kf = abs(k) + zero(float(λ))
     # Both factorials are one. Floating observations retain their log-gamma derivative.
     if k isa Integer && 0 <= k <= 1
-        return _clog(kf, λ) - λ
+        return _clog(kf, λ, logarithm) - λ
     end
-    direct = _clog(kf, λ) - λ - loggamma(kf + 1)
+    direct = _clog(kf, λ, logarithm) - λ - loggamma(kf + 1)
     concentrated = (kf >= _concentrated) & (λ >= _concentrated)
     concentrated === false && return direct
     kc, λc = _atleast_concentrated(kf), _atleast_concentrated(λ)

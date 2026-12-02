@@ -20,6 +20,15 @@ import Enzyme
     end
 end
 
+@testset "Enzyme Multinomial columns with a zero probability" begin
+    score(p, X, j) = MeasureBase.logdensities(asmeasure(Multinomial(6, p; check_args = false)), X)[j]
+    X = [0 1 1; 3 3 2; 3 3 3]
+    for (j, expected) in enumerate(([0.0, 10.0, 30/7], zeros(3), [Inf, 20/3, 30/7]))
+        g = first(Enzyme.gradient(Enzyme.Reverse, score, [0.0, 0.3, 0.7], Enzyme.Const(X), Enzyme.Const(j)))
+        @test all(isapprox.(g, expected))
+    end
+end
+
 @testset "Enzyme count endpoint derivatives" begin
     for (d, x, p, slope) in (
         (p -> Bernoulli(p; check_args = false), 0, 0.0, -1.0),

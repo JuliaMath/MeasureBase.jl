@@ -14,6 +14,12 @@ using Distributions: Distribution, Univariate, Continuous, Beta
 
 const _PlainParams = Type{<:Union{Integer,AbstractFloat}}
 
+function MeasureBase._multinomial_logprob(p::ForwardDiff.Dual{T}) where {T}
+    v = ForwardDiff.value(p)
+    partials = map(δ -> MeasureBase._multinomial_logprob_delta(δ, v), ForwardDiff.partials(p).values)
+    ForwardDiff.Dual{T}(MeasureBase._multinomial_logprob(v), ForwardDiff.Partials(partials))
+end
+
 @inline MeasureBase._positive_finite(x::ForwardDiff.Dual) =
     MeasureBase._positive_finite(ForwardDiff.value(x))
 

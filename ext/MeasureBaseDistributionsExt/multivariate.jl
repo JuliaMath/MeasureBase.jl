@@ -50,7 +50,7 @@ end
 @inline function _multinomial_poisson(s, logs, p, k)
     # The integer residual is zero at each count. Its derivative preserves
     # the fixed-trial-count continuation of the log-factorial formula.
-    _poisson_logd(s * p, k) - (k - round(k)) * logs
+    _poisson_logd(s * p, k, MeasureBase._multinomial_logprob) - (k - round(k)) * logs
 end
 
 @inline _multinomial_logfactorial(k) = loggamma(k + 1)
@@ -58,7 +58,7 @@ end
 # The factorials cancel at a vertex. Evaluate their zero difference in
 # each cell so scalar and array kernels also retain the same count tangent.
 @inline _multinomial_vertex(k, p) =
-    (_multinomial_logfactorial(round(k)) - _multinomial_logfactorial(k)) + _clog(k, p)
+    (_multinomial_logfactorial(round(k)) - _multinomial_logfactorial(k)) + _clog(k, p, MeasureBase._multinomial_logprob)
 
 function _multinomial_point(T, n, p, x)
     kmax = _multinomial_max(n, x)
@@ -93,7 +93,7 @@ function _multinomial_point(T, n, p, x)
         subtotal = zero(s)
         for i in block
             k = C(x[i])
-            subtotal += _clog(k, T(p[i])) - _multinomial_logfactorial(k)
+            subtotal += _clog(k, T(p[i]), MeasureBase._multinomial_logprob) - _multinomial_logfactorial(k)
         end
         y = subtotal - residual
         next = terms + y
