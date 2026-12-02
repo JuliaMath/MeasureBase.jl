@@ -4,24 +4,24 @@
 # Scalar state keeps the same evaluator usable in CPU and device kernels.
 @inline function _beta_fraction(a::T, b::T, x::T, y::T) where {T}
     tiny = floatmin(T) / eps(T)
+    nonzero(z) = ifelse(abs(z) < tiny, ifelse(signbit(z), -tiny, tiny), z)
     c = one(T)
-    d = y + ((one(T) - b) / (a + one(T))) * x
-    d = inv(ifelse(abs(d) < tiny, ifelse(signbit(d), -tiny, tiny), d))
+    d = inv(nonzero(y + ((one(T) - b) / (a + one(T))) * x))
     h = d
     # Near the mean of a concentrated law, many more convergents are
     # needed. Elsewhere the residual test terminates the fraction early.
     for m in 1:100_000
         k = T(m)
         r = a + 2k
-        even = (k / r) * ((b - k) / (r - one(T))) * x
-        odd = -((a + k) / r) * ((a + b + k) / (r + one(T))) * x
-        for coefficient in (even, odd)
-            d = muladd(coefficient, d, one(T))
-            c = muladd(coefficient, inv(c), one(T))
-            d = inv(ifelse(abs(d) < tiny, ifelse(signbit(d), -tiny, tiny), d))
-            c = ifelse(abs(c) < tiny, ifelse(signbit(c), -tiny, tiny), c)
-            h *= d * c
-        end
+        kr = k / r
+        even = kr * ((b - k) / (r - one(T))) * x
+        # The paired Lentz multiplier is (1 + odd + even/c) / (1 + odd + even*d).
+        # For a strongly skewed law, odd approaches -1. Form 1 + odd from y = 1 - x.
+        one_plus_odd = muladd(x, muladd((a + k) / r, (k + one(T) - b) / (r + one(T)), kr), y)
+        ec, ed = even / c, even * d
+        numerator, denominator = nonzero(one_plus_odd + ec), nonzero(one_plus_odd + ed)
+        c, d = numerator / nonzero(one(T) + ec), nonzero(one(T) + ed) / denominator
+        h *= numerator / denominator
         abs(d * c - one(T)) <= 4eps(T) && return h
     end
     error("Beta transport continued fraction did not converge")

@@ -44,6 +44,28 @@ end
     @test only(Zygote.gradient(median_at, 1e-6)) == 0
 end
 
+@testset "Upper quantiles of skewed Beta laws" begin
+    for b in (1f7, 1e7, 1e15)
+        T = typeof(b)
+        q = T(1e-4)
+        # Q(x) = (1 - x)^b (1 + b*x) for Beta(2, b).
+        expected = setprecision(256) do
+            b_big, logq = BigFloat(b), log(BigFloat(q))
+            lo, hi = BigFloat(0), BigFloat(1)
+            for _ in 1:128
+                x = (lo + hi) / 2
+                if b_big * log1p(-x) + log1p(b_big * x) > logq
+                    lo = x
+                else
+                    hi = x
+                end
+            end
+            T((lo + hi) / 2)
+        end
+        @test MeasureBase.invcsmf(asmeasure(Beta(T(2), b)), q) ≈ expected rtol=32eps(T)
+    end
+end
+
 @testset "Concentrated Beta CDF near the mean" begin
     d = asmeasure(Beta(1e9, 1e9))
     # Integrating the beta density at 256 bits on both sides of the mean.
