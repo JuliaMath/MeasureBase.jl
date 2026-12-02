@@ -180,6 +180,7 @@ end
 @inline _family_insupport(::Gamma, x) = x >= 0
 
 @inline _family_logd(d::Beta, x) = _beta_logd(d.α, d.β, ifelse(_family_insupport(d, x), x, _unit_clamp(x)))
+# Test the primal value at 0 and 1 while preserving the original variate's tangent.
 @inline _family_insupport(::Beta, x) = (floor(x) >= 0) & (ceil(x) <= 1)
 
 @inline _family_logd(d::Poisson, x) = _poisson_logd(d.λ, x)
@@ -206,7 +207,7 @@ end
         c = binomial(n, Int(x))
         return log(one(p) * c) + x * log(p) + (n - x) * log1p(-p)
     end
-    # Keep the observation's tangent independent of the success probability.
+    # eps gives the scalar precision of a dual probability, so it adds no tangent to the count.
     k = ifelse(_family_insupport(d, x), x, zero(x)) + zero(eps(float(typeof(p))))
     first, last = iszero(k), k == n
     edge = first | last
