@@ -9,7 +9,8 @@ using Mooncake: @zero_derivative, @from_rrule, MinimalCtx
 using Base: IEEEFloat
 
 using Distributions: Distribution
-using MeasureBase: _dist_params_numtype, _gamma_cdf, _gamma_ccdf, _gamma_quantile, _gamma_cquantile, _beta_cdf, _beta_quantile_pair
+using MeasureBase: _dist_params_numtype, _gamma_cdf, _gamma_ccdf, _gamma_quantile, _gamma_cquantile, _beta_cdf_pair, _beta_quantile_pair
+using MeasureBase: _beta_cdf
 
 # Mooncake differentiates the generic cdf/quantile-based transports
 # natively. The incomplete gamma and beta functions and their inverses use
@@ -21,6 +22,7 @@ using MeasureBase: _dist_params_numtype, _gamma_cdf, _gamma_ccdf, _gamma_quantil
 @from_rrule MinimalCtx Tuple{typeof(_gamma_ccdf),IEEEFloat,IEEEFloat}
 @from_rrule MinimalCtx Tuple{typeof(_gamma_quantile),IEEEFloat,IEEEFloat}
 @from_rrule MinimalCtx Tuple{typeof(_gamma_cquantile),IEEEFloat,IEEEFloat}
+@from_rrule MinimalCtx Tuple{typeof(_beta_cdf_pair),IEEEFloat,IEEEFloat,IEEEFloat}
 @from_rrule MinimalCtx Tuple{typeof(_beta_cdf),IEEEFloat,IEEEFloat,IEEEFloat}
 @from_rrule MinimalCtx Tuple{typeof(_beta_quantile_pair),IEEEFloat,IEEEFloat,IEEEFloat}
 

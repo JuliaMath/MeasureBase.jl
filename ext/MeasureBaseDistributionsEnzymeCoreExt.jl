@@ -8,7 +8,7 @@ using EnzymeCore:
     Const, Duplicated, Active, autodiff_deferred, WithPrimal, ReverseWithPrimal
 
 using MeasureBase: _gamma_cdf, _gamma_ccdf, _gamma_quantile, _gamma_cquantile
-using MeasureBase: _beta_cdf, _beta_quantile_pair, _gamma_logpdf, _beta_logpdf
+using MeasureBase: _beta_cdf_pair, _beta_quantile_pair, _gamma_logpdf, _beta_logpdf
 using MeasureBase: _gamma_cdf_dshape, _beta_cdf_dshape
 
 # Combined pointwise reverse mode releases each likelihood tape within its GPU thread.
@@ -44,12 +44,17 @@ EnzymeRules.@easy_rule(
 
 # Compute the joint shape partials only when needed.
 EnzymeRules.@easy_rule(
-    _beta_cdf(α::Real, β::Real, x::Real),
+    _beta_cdf_pair(α::Real, β::Real, x::Real),
     @setup(dshape = nothing),
     (
         first(@something(dshape, (dshape = _beta_cdf_dshape(α, β, x)))),
         last(@something(dshape, (dshape = _beta_cdf_dshape(α, β, x)))),
         exp(_beta_logpdf(α, β, x)),
+    ),
+    (
+        -first(@something(dshape, (dshape = _beta_cdf_dshape(α, β, x)))),
+        -last(@something(dshape, (dshape = _beta_cdf_dshape(α, β, x)))),
+        -exp(_beta_logpdf(α, β, x)),
     ),
 )
 

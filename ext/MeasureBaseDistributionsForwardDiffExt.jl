@@ -81,7 +81,7 @@ end
 # parameters from `_gamma_cdf_dshape` and `_beta_cdf_dshape` (by the
 # implicit function theorem for the quantiles). The latter are only
 # computed for shape parameters with partials of the tag.
-using MeasureBase: _gamma_cdf, _gamma_ccdf, _gamma_quantile, _gamma_cquantile, _beta_cdf, _gamma_logpdf, _beta_logpdf
+using MeasureBase: _gamma_cdf, _gamma_ccdf, _gamma_quantile, _gamma_cquantile, _beta_cdf_pair, _gamma_logpdf, _beta_logpdf
 using MeasureBase: _gamma_cdf_dshape, _beta_cdf_dshape, _beta_quantile_pair
 
 const _Dual = ForwardDiff.Dual
@@ -132,10 +132,12 @@ end
     ∂α = _isdual(D, α) ? _gamma_cdf_dshape(αv, xv) * ∂q : nothing
     _chain(D, xv, (∂α, ∂q), (α, q))
 end
-@inline function MeasureBase._beta_cdf_impl(::Type{D}, α, β, x) where {D<:_Dual}
+@inline function MeasureBase._beta_cdf_pair_impl(::Type{D}, α, β, x) where {D<:_Dual}
     αv, βv, xv = _value(D, α), _value(D, β), _value(D, x)
+    p, q = _beta_cdf_pair(αv, βv, xv)
     ∂α, ∂β = _isdual(D, α, β) ? _beta_cdf_dshape(αv, βv, xv) : (nothing, nothing)
-    _chain(D, _beta_cdf(αv, βv, xv), (∂α, ∂β, exp(_beta_logpdf(αv, βv, xv))), (α, β, x))
+    pd = _chain(D, p, (∂α, ∂β, exp(_beta_logpdf(αv, βv, xv))), (α, β, x))
+    (pd, D(q, -ForwardDiff.partials(pd)))
 end
 @inline function MeasureBase._beta_quantile_pair_impl(::Type{D}, α, β, p) where {D<:_Dual}
     αv, βv, pv = _value(D, α), _value(D, β), _value(D, p)

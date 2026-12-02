@@ -81,16 +81,26 @@ end
     log(-expm1(upper))
 end
 
-@inline function _portable_beta_cdf(a::T, b::T, x::T) where {T}
-    a == b && x == T(0.5) && return x
+@inline function _portable_beta_cdf_pair(a::T, b::T, x::T) where {T}
+    a == b && x == T(0.5) && return (x, x)
     if T === Float32 && min(a, b) >= 1f5
-        return T(_portable_beta_cdf(Float64(a), Float64(b), Float64(x)))
+        return map(T, _portable_beta_cdf_pair(Float64(a), Float64(b), Float64(x)))
     end
-    a == 1 && return -expm1(b * log1p(-x))
-    b == 1 && return exp(a * log(x))
+    if a == 1
+        lq = b * log1p(-x)
+        return (-expm1(lq), exp(lq))
+    elseif b == 1
+        lp = a * log(x)
+        return (exp(lp), -expm1(lp))
+    end
     y = one(T) - x
     prefactor = _beta_logprefactor(a, b, x, y, logbeta(a, b))
-    exp(_beta_logcdf(a, b, x, y, prefactor))
+    if x <= (a + one(T)) / (a + b + 2one(T))
+        lp = _beta_logcdf(a, b, x, y, prefactor)
+        return (exp(lp), -expm1(lp))
+    end
+    lq = _beta_logcdf(b, a, y, x, prefactor)
+    (-expm1(lq), exp(lq))
 end
 
 @inline function _portable_beta_quantiles(a::T, b::T, p::T) where {T}
@@ -154,14 +164,14 @@ end
     error("Beta transport inverse did not converge")
 end
 
-@inline function MeasureBase._beta_cdf_impl(
+@inline function MeasureBase._beta_cdf_pair_impl(
     ::Type{Nothing},
     a::Real,
     b::Real,
     x::Union{Float32,Float64},
 )
     aa, bb, xx = promote(float(a), float(b), x)
-    _portable_beta_cdf(aa, bb, xx)
+    _portable_beta_cdf_pair(aa, bb, xx)
 end
 
 @inline function MeasureBase._beta_quantile_pair_impl(

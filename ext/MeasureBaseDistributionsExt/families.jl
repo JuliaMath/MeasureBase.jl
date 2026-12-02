@@ -227,7 +227,8 @@ end
 @inline MeasureBase._gamma_ccdf(α, x) = MeasureBase._gamma_ccdf_impl(MeasureBase._dualtag(α, x), α, x)
 @inline MeasureBase._gamma_quantile(α, p) = MeasureBase._gamma_quantile_impl(MeasureBase._dualtag(α, p), α, p)
 @inline MeasureBase._gamma_cquantile(α, q) = MeasureBase._gamma_cquantile_impl(MeasureBase._dualtag(α, q), α, q)
-@inline MeasureBase._beta_cdf(α, β, x) = MeasureBase._beta_cdf_impl(MeasureBase._dualtag(α, β, x), α, β, x)
+@inline MeasureBase._beta_cdf(α, β, x) = first(MeasureBase._beta_cdf_pair(α, β, x))
+@inline MeasureBase._beta_cdf_pair(α, β, x) = MeasureBase._beta_cdf_pair_impl(MeasureBase._dualtag(α, β, x), α, β, x)
 @inline MeasureBase._beta_quantile(α, β, p) = first(_beta_quantile_pair(α, β, p))
 @inline MeasureBase._beta_quantile_pair(α, β, p) =
     MeasureBase._beta_quantile_pair_impl(MeasureBase._dualtag(α, β, p), α, β, p)
@@ -246,7 +247,7 @@ end
     qq = convert(T, q)
     gamma_inc_inv(convert(T, α), one(T) - qq, qq)
 end
-@inline MeasureBase._beta_cdf_impl(::Type{Nothing}, α, β, x) = first(beta_inc(α, β, x))
+@inline MeasureBase._beta_cdf_pair_impl(::Type{Nothing}, α, β, x) = beta_inc(α, β, x)
 @inline MeasureBase._beta_quantile_pair_impl(::Type{Nothing}, α, β, p) = beta_inc_inv(α, β, p)
 @inline MeasureBase._gamma_logpdf(α, x) = _gamma_logd(α, x)
 @inline MeasureBase._beta_logpdf(α, β, x) = _beta_logd(α, β, x)
@@ -452,13 +453,17 @@ end
 
 @inline _beta_tail_quantile(α, β, p, q) = first(_beta_quantiles(α, β, p, q))
 
-# Both tail probabilities of Beta(α, β) at `z` with the complement
-# `c = 1 - z`, each given to relative precision. The incomplete beta
-# function of the smaller one of `z` and `c` is accurate, the other tail
-# probability comes from the mirrored function where the rounding of its
-# argument costs less than forming the complement (the density times the
-# argument below one):
+# Both Beta probabilities from a variate and its complement, which a
+# transformation may supply separately.
 @inline function _beta_tails(α, β, z, c)
+    lower = z <= c
+    if lower isa Bool
+        # The smaller coordinate carries its full precision even when the
+        # larger one rounds to an endpoint.
+        return lower ? MeasureBase._beta_cdf_pair(α, β, z) : reverse(MeasureBase._beta_cdf_pair(β, α, c))
+    end
+    # Traced comparisons select the scalar CDFs using the density to estimate
+    # the effect of rounding their arguments.
     p_direct, q_direct = _beta_cdf(α, β, z), _beta_cdf(β, α, c)
     ℓ = _beta_logd(α, β, z)
     p = ifelse((z > c) & !(ℓ + log(z) < 0), 1 - q_direct, p_direct)

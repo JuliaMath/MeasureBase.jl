@@ -11,8 +11,9 @@ using MeasureBase: _dist_params_numtype
 using Distributions: Distribution
 
 _dist_params_numtype_pullback(ΔΩ) = (NoTangent(), NoTangent())
-using MeasureBase: _gamma_cdf, _gamma_ccdf, _gamma_quantile, _gamma_cquantile, _beta_cdf, _gamma_logpdf, _beta_logpdf
+using MeasureBase: _gamma_cdf, _gamma_ccdf, _gamma_quantile, _gamma_cquantile, _beta_cdf_pair, _gamma_logpdf, _beta_logpdf
 using MeasureBase: _gamma_cdf_dshape, _beta_cdf_dshape, _beta_quantile_pair
+using MeasureBase: _beta_cdf
 
 # Derivatives of the regularized incomplete gamma and beta functions and
 # their inverses: with respect to the variate resp. probability from the
@@ -57,27 +58,29 @@ function ChainRulesCore.rrule(::typeof(_gamma_cquantile), α::Real, q::Real)
     end
     return x, _gamma_cquantile_pullback
 end
+@inline function _paired_tangent(pair̄)
+    d = unthunk(pair̄)
+    d isa ChainRulesCore.AbstractZero ? d : unthunk(first(d)) - unthunk(last(d))
+end
 function ChainRulesCore.rrule(::typeof(_beta_cdf), α::Real, β::Real, x::Real)
-    y = _beta_cdf(α, β, x)
+    pq, pullback = ChainRulesCore.rrule(_beta_cdf_pair, α, β, x)
+    return first(pq), Δ -> pullback((Δ, ChainRulesCore.ZeroTangent()))
+end
+function ChainRulesCore.rrule(::typeof(_beta_cdf_pair), α::Real, β::Real, x::Real)
+    pq = _beta_cdf_pair(α, β, x)
     dy_dx = exp(_beta_logpdf(α, β, x))
     function _beta_cdf_pullback(ȳ)
-        Δ = unthunk(ȳ)
+        Δ = _paired_tangent(ȳ)
         dy_dα, dy_dβ = _beta_cdf_dshape(α, β, x)
         return NoTangent(), ProjectTo(α)(dy_dα * Δ), ProjectTo(β)(dy_dβ * Δ), ProjectTo(x)(dy_dx * Δ)
     end
-    return y, _beta_cdf_pullback
+    return pq, _beta_cdf_pullback
 end
 function ChainRulesCore.rrule(::typeof(_beta_quantile_pair), α::Real, β::Real, p::Real)
     x, y = _beta_quantile_pair(α, β, p)
     dx_dp = exp(-_beta_logpdf(α, β, x, y))
     function _beta_quantile_pullback(pair̄)
-        d = unthunk(pair̄)
-        Δ = if d isa ChainRulesCore.AbstractZero
-            d
-        else
-            unthunk(first(d)) - unthunk(last(d))
-        end
-        Δ = dx_dp * Δ
+        Δ = dx_dp * _paired_tangent(pair̄)
         dI_dα, dI_dβ = _beta_cdf_dshape(α, β, x, y)
         return (
             NoTangent(),

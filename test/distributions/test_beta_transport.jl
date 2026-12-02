@@ -66,6 +66,21 @@ end
     end
 end
 
+@testset "Complementary probabilities of skewed Beta laws" begin
+    for (b, x) in ((1f7, 2.6333946f-6), (1e13, 2.6334e-12))
+        T = typeof(x)
+        m = asmeasure(Beta(T(2), b))
+        B, X = BigFloat(b), BigFloat(x)
+        q = T(exp(B * log1p(-X)) * (1 + B * X))
+        dq = T(-B * (B + 1) * X * exp((B - 1) * log1p(-X)))
+        @test csmf(m, x) ≈ q rtol=64eps(T)
+        dual = csmf(m, ForwardDiff.Dual(x, one(x)))
+        @test ForwardDiff.value(dual) ≈ q rtol=64eps(T)
+        @test only(ForwardDiff.partials(dual)) ≈ dq rtol=128eps(T)
+        @test only(Zygote.gradient(y -> csmf(m, y), x)) ≈ dq rtol=128eps(T)
+    end
+end
+
 @testset "Concentrated Beta CDF near the mean" begin
     d = asmeasure(Beta(1e9, 1e9))
     # Integrating the beta density at 256 bits on both sides of the mean.
