@@ -55,6 +55,7 @@ const _derivatives = (
                 @test ld(NegativeBinomial(r, p), k) isa T
                 @test ld(NegativeBinomial(r, p), k) ≈ T(reference) rtol = 16eps(T)
             end
+            @test ld(NegativeBinomial(nextfloat(zero(T)), zero(T); check_args = false), 1) == -Inf
             @test ld(Geometric(T(1)), 0) === zero(T)
             @test ld(Binomial(0, T(1)), 0) === zero(T)
             for d in (Binomial(5, T(0.3)), Geometric(T(0.5)), NegativeBinomial(T(2), T(0.3)))

@@ -216,10 +216,14 @@ end
     p, r = promote(p0 + zero(x), r0)
     k = ifelse(_family_insupport(d, x), x, zero(x)) + zero(p)
     edge = iszero(k)
-    # Multiplying the Beta(r+1,k+1) density by r/((r+k)(r+k+1))
-    # gives the negative-binomial mass without subtracting large log-gamma values.
     MeasureBase._select(edge, () -> r * log(ifelse(edge, p, one(p))), () -> begin
         s = r + k
+        # The count coefficient is 1/((r+k) B(r,k+1)).
+        if r isa Union{Float16,Float32,Float64} && 0 < r < _concentrated - 1 && k < _concentrated - 1
+            lognorm = log(s) + MeasureBase._positive_logbeta(r, k + 1)
+            return r * log(p) + k * log1p(-p) - lognorm
+        end
+        # The centered beta density retains accuracy near a large mode.
         _beta_logd(r + 1, k + 1, ifelse(edge, one(p) / 2, p)) + (log(r) - log(s)) - log1p(s)
     end)
 end
