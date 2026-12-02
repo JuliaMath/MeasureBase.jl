@@ -33,6 +33,14 @@ end
     end
 end
 
+@testset "Poisson floating observation derivative" begin
+    for T in (Float32, Float64)
+        m = asmeasure(Poisson(one(T)))
+        score(x) = logdensity_def(m, x)
+        @test only(Enzyme.gradient(Enzyme.Reverse, score, one(T))) ≈ T(Base.MathConstants.eulergamma) - 1
+    end
+end
+
 @testset "Enzyme negative-binomial parameter scores" begin
     for (r, p, k) in ((2.5, 0.3, 3), (10_000.0f0, prevfloat(1.0f0), 1))
         mass(r, p) = logdensityof(asmeasure(NegativeBinomial(r, p; check_args = false)), k)

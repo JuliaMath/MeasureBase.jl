@@ -105,6 +105,10 @@ end
 # Log-probability of the Poisson distribution at `|k|`:
 @inline function _poisson_logd(λ, k)
     kf = abs(k) + zero(float(λ))
+    # Both factorials are one. Floating observations retain their log-gamma derivative.
+    if k isa Integer && 0 <= k <= 1
+        return _clog(kf, λ) - λ
+    end
     direct = _clog(kf, λ) - λ - loggamma(kf + 1)
     concentrated = (kf >= _concentrated) & (λ >= _concentrated)
     concentrated === false && return direct
