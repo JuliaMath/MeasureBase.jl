@@ -5,9 +5,21 @@ module MeasureBaseReactantExt
 using Reactant: Reactant, TracedRNumber, TracedRArray, @trace
 import MeasureBase
 using MeasureBase: RealValues, IntegerValues, GenContext
+using IntervalSets: Interval, endpoints, closedendpoints
 
 Base.in(::TracedRNumber{<:Real}, ::RealValues) = true
 Base.in(::TracedRNumber{<:Integer}, ::IntegerValues) = true
+# Interval membership must evaluate both comparisons when the point or
+# either endpoint is traced. Preserve each endpoint's open or closed bound.
+function _in_interval(i::Interval, x)
+    a, b = endpoints(i)
+    left, right = closedendpoints(i)
+    (left ? a <= x : a < x) & (right ? x <= b : x < b)
+end
+MeasureBase.insupportof(μ::MeasureBase.Lebesgue{<:Interval}, x::TracedRNumber{<:Real}) =
+    _in_interval(μ.support, x)
+MeasureBase.insupportof(μ::MeasureBase.Lebesgue{<:Interval{L,R,<:TracedRNumber{<:Real}}}, x::Real) where {L,R} =
+    _in_interval(μ.support, x)
 MeasureBase.checked_arg(::MeasureBase.StdMeasure, x::Reactant.RNumber{<:Real}) = x
 MeasureBase._draw_numbertype(::Type{TracedRNumber{T}}) where {T} = T
 MeasureBase._convert_draw_array(::Type{TracedRNumber{T}}, X::AbstractArray{<:Any,N}) where {T,N} =

@@ -14,7 +14,7 @@ using MeasureBase
 using MeasureBase: StdNormal, StdUniform, StdExponential, StdLogistic, Lebesgue, Dirac, asmeasure
 using MeasureBase: logdensities, logdensity_rel, weightedmeasure, superpose, restrict, mintegrate_exp
 using MeasureBase: mcombine, batched_rand_impl, GenContext, likelihoodof, truncate
-using IntervalSets: (..)
+using IntervalSets: (..), Interval
 using StructArrays: StructArray
 using Statistics: mean
 using ArraysOfArrays: VectorOfSimilarVectors, sliced, flatview
@@ -63,6 +63,16 @@ _plain(x::Number) = Float64(x)
     end
 
     @testset "support masks" begin
+        for L in (:open, :closed), R in (:open, :closed)
+            interval = Interval{L,R}
+            values = [-1.0, 0.0, 0.5, 1.0, 2.0]
+            test_traced(v -> logdensityof.(Ref(Lebesgue(interval(0.0, 1.0))), v), values)
+            density(a, b, x) = logdensityof(Lebesgue(interval(a, b)), x)
+            for (a, b, x) in ((0.0, 1.0, 0.0), (1.0, 0.0, 0.5))
+                lo, hi = map(y -> Reactant.to_rarray(y; track_numbers=true), (a, b))
+                @test Float64(@jit density(lo, hi, x)) == density(a, b, x)
+            end
+        end
         xu = 2 .* rand(10) .- 0.5
         test_traced(x -> logdensities(StdUniform(), x), xu)
         test_traced(x -> logdensities(StdExponential(), x), xu)
