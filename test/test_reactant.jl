@@ -256,11 +256,18 @@ _plain(x::Number) = Float64(x)
         n = 2^24
         p = Float32[prevfloat(1f0), 1f0 - prevfloat(1f0)]
         multinomial = asmeasure(Multinomial(n, p))
-        for T in (Int32, Float32)
+        for T in (Int32, Float32, Float64)
             X = T[n n; 0 1]
             test_traced(x -> logdensities(multinomial, x), X)
             test_traced(x -> MeasureBase.insupportof(multinomial, x), X[:, 2])
             test_traced((q, x) -> MeasureBase._multinomial_logpdf(n, q, x), p, X)
+        end
+        for trials in (2^29, 2^29 + 1)
+            probabilities = Reactant.to_rarray(p)
+            counts = Reactant.to_rarray(Float64[trials - 1, 1])
+            score = (q, x) -> MeasureBase._multinomial_logpdf(trials, q, x)
+            reference = log(BigFloat(trials)) + (trials - 1) * log(BigFloat(p[1])) + log(BigFloat(p[2]))
+            @test Float64(@jit score(probabilities, counts)) ≈ reference rtol = 16eps(Float64)
         end
         for T in (Float32, Float64), p in (zero(T), one(T))
             m = asmeasure(Binomial(1000, p))

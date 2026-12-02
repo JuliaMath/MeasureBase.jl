@@ -60,6 +60,15 @@ end
 @inline _multinomial_vertex(k, p) =
     (_multinomial_logfactorial(round(k)) - _multinomial_logfactorial(k)) + _clog(k, p, MeasureBase._multinomial_logprob)
 
+@inline function _multinomial_cell(s, logs, mode, p, k)
+    r = round(k)
+    joint = _multinomial_poisson(s, logs, p, k)
+    # On the support, the integer weights r/s sum to one. Each cell can add
+    # its exact normalization correction and subtract its share of the mode.
+    term = (joint + (s * p - r)) - (r / s) * mode
+    ifelse(iszero(k) | (k == s), _multinomial_vertex(k, p), term)
+end
+
 function _multinomial_point(T, n, p, x)
     kmax = _multinomial_max(n, x)
     kmax < 0 && return T(-Inf)
@@ -138,6 +147,13 @@ function _multinomial_columns(T, n, p, C)
     mask = C isa AbstractVector ? valid : reshape(valid, 1, :)
     counts = ifelse.(mask, T.(C), zero(T))
     s = T(max(n, 1))
+    # The product of a Float32 probability and this many trials fits exactly
+    # in a Float64 significand. Wider products require the split normalization.
+    if n isa Integer && typeof(eps(T)) === Float64 && typeof(eps(float(eltype(p)))) === Float32 &&
+       n <= maxintfloat(Float64) / maxintfloat(Float32)
+        terms = _multinomial_cell.(s, log(s), _poisson_logd(s, s), T.(p), counts)
+        return _masked(_column_sums(identity, terms), valid)
+    end
     terms = _column_sums(identity, _multinomial_poisson.(s, log(s), T.(p), counts))
     concentrated = (terms .- _poisson_logd(s, s)) .+ s .* _simplex_mass_offset(p, s)
     vertex = _column_sums(identity, _multinomial_vertex.(counts, T.(p)))
