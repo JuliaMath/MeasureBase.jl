@@ -72,6 +72,18 @@ const _derivatives = (
         end
     end
 
+    @testset "Categorical with mixed precision" begin
+        p = Float32[nextfloat(0.25f0), 0.25f0 - eps(0.25f0), 0.5f0]
+        m = asmeasure(Categorical(p))
+        for i in eachindex(p)
+            expected = Float64(log(BigFloat(p[i])))
+            @test logdensityof(m, Float64(i)) ≈ expected rtol = 2eps()
+            @test logdensity_def(m, Float64(i)) ≈ expected rtol = 2eps()
+            @test logdensityof(m, i) isa Float32
+        end
+        @test logdensities(m, [2.0, 0.5, 5.0]) ≈ [log(Float64(p[2])), -Inf, -Inf]
+    end
+
     @testset "concentrated Beta boundary scores" begin
         a, b = 13.5, 21.3
         score(v) = logdensityof(asmeasure(Beta(v[1], v[2]; check_args = false)), v[3])

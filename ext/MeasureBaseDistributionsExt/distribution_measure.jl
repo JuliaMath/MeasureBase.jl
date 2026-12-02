@@ -215,7 +215,12 @@ function _flat_powrand_batch(rng::AbstractRNG, ::Type{T}, d::Distribution, sz::D
 end
 
 
-@inline MeasureBase.logdensity_def(m::DistributionMeasure, x) = DensityInterface.logdensityof(m.obj, x)
+@inline MeasureBase.logdensity_def(m::DistributionMeasure, x) = _dist_logdensity(m.obj, x)
+@inline _dist_logdensity(d::Distribution, x) = DensityInterface.logdensityof(d, x)
+
+# Promote the selected probability before taking its logarithm.
+@inline _dist_logdensity(d::Distributions.Categorical, x::Real) =
+    log(convert(_logd_type(d, x), Distributions.pdf(d, x)))
 
 # Distributions' densities may throw outside of the support (e.g.
 # InverseGamma below zero, Wishart at matrices that aren't positive
@@ -256,7 +261,7 @@ function _masked_batch_logpdf(m::DistributionMeasure, X::AbstractArray, ::Val{N}
     end
 end
 
-@inline MeasureBase.unsafe_logdensityof(m::DistributionMeasure, x) = DensityInterface.logdensityof(m.obj, x)
+@inline MeasureBase.unsafe_logdensityof(m::DistributionMeasure, x) = _dist_logdensity(m.obj, x)
 @inline MeasureBase.insupportof(m::DistributionMeasure, x) = _dist_insupportof(m, m.obj, x)
 
 # The support is unknown for distributions without an `insupport` method,
