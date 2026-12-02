@@ -64,18 +64,23 @@ end
 # Log-density of the gamma distribution with unit scale at `y >= 0`:
 @inline function _gamma_logd(α, y)
     direct = _clog(α - 1, y) - y - loggamma(α)
+    concentrated = α >= _concentrated
+    # Traced comparisons select the formula elementwise below.
+    concentrated === false && return direct
     a = _atleast_concentrated(α)
     inside = (y > 0) & (y < Inf)
     yc = ifelse(inside, y, a)
     t = (yc - a) / a
     lt = _log1p_of(t, yc / a)
     expanded = a * _log1pmx_of(t, yc / a) - lt - (log(a) + log2π) / 2 - _stirling_err(a)
-    ifelse(α >= _concentrated, ifelse(inside, expanded, oftype(expanded, -Inf)), direct)
+    ifelse(concentrated, ifelse(inside, expanded, oftype(expanded, -Inf)), direct)
 end
 
 # Log-density of the beta distribution at `0 <= x <= 1`:
 @inline function _beta_logd(α, β, x)
     direct = _clog(α - 1, x) + _clog1m(β - 1, x) - logbeta(α, β)
+    concentrated = min(α, β) >= _concentrated
+    concentrated === false && return direct
     a, b = _atleast_concentrated(α), _atleast_concentrated(β)
     n = a + b
     inside = (x > 0) & (x < 1)
@@ -84,7 +89,7 @@ end
     u, v = (nx - a) / a, (ny - b) / b
     expanded = a * _log1pmx_of(u, nx / a) + b * _log1pmx_of(v, ny / b) - log(xc) - log1p(-xc) +
         (log(a) + log(b) - log(n) - log2π) / 2 - (_stirling_err(a) + _stirling_err(b) - _stirling_err(n))
-    ifelse(min(α, β) >= _concentrated, ifelse(inside, expanded, oftype(expanded, -Inf)), direct)
+    ifelse(concentrated, ifelse(inside, expanded, oftype(expanded, -Inf)), direct)
 end
 
 # Log-probability of the Poisson distribution at `|k|`:
