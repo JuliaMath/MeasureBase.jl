@@ -226,7 +226,8 @@ struct BoundedInts{L,U} <: ValueSet
     upper::U
 end
 
-@inline Base.in(x, b::BoundedInts) = x ∈ ℤ && b.lower <= x <= b.upper
+@inline Base.in(x, b::BoundedInts) =
+    _select(x ∈ ℤ, () -> (b.lower <= x) & (x <= b.upper), () -> false)
 
 Base.isempty(b::BoundedInts) = _empty_integer_bounds(minimum(b), maximum(b))
 _empty_integer_bounds(lo, hi) = !(lo <= hi && lo < Inf && hi > -Inf)

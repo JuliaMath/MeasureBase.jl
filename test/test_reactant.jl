@@ -63,6 +63,15 @@ _plain(x::Number) = Float64(x)
     end
 
     @testset "support masks" begin
+        count = MeasureBase.Counting(MeasureBase.BoundedInts(0, 5))
+        for T in (Int32, Float32, Float64)
+            test_traced(v -> logdensityof.(Ref(count), v), T[-1, 0, 3, 5, 6])
+        end
+        test_traced(v -> logdensityof.(Ref(count), v), Float32[-0.5, 0.5, 1, 5.5])
+        density_between(a, b, x) = logdensityof(MeasureBase.Counting(MeasureBase.BoundedInts(a, b)), x)
+        lo, hi = map(v -> Reactant.to_rarray(v; track_numbers=true), (0, 5))
+        @test Float64(@jit density_between(lo, hi, 3)) == 0
+        @test Float64(@jit density_between(hi, lo, 3)) == -Inf
         for L in (:open, :closed), R in (:open, :closed)
             interval = Interval{L,R}
             values = [-1.0, 0.0, 0.5, 1.0, 2.0]
