@@ -56,6 +56,74 @@ end
 @inline function _native_rand(ctx::GenContext, d::Distribution)
     MeasureBase._on_host(ctx) && (_native_precision_suffices(get_precision(ctx), d) || !_has_std_transport(d))
 end
+# Distributions' geometric and rejection samplers for Binomial take Float64.
+@inline _native_rand(ctx::GenContext, d::Distributions.Binomial) =
+    MeasureBase._on_host(ctx) && Distributions.succprob(d) isa Float64
+
+function _nonnative_rand(ctx::GenContext, m::AsMeasure{<:Distributions.Binomial}, sz::SizeLike)
+    MeasureBase._on_host(ctx) || _throw_host_only_sampler(m.obj)
+    rng, T = get_rng(ctx), get_precision(ctx)
+    rng isa ConstantRNG && return _flat_powrand(rng, T, m.obj, sz)
+    n, p = Distributions.params(m.obj)
+    P = typeof(p)
+    R = P <: AbstractFloat ? promote_type(T, P) : T
+    # Large counts need a working precision that distinguishes consecutive trial indices.
+    if R <: Union{Float16,Float32} && n >= maxintfloat(R)
+        n >= maxintfloat(Float64) && return _binomial_samples(rng, n, p * one(BigFloat), BigFloat, sz)
+        W = n < maxintfloat(Float32) ? Float32 : Float64
+        return _binomial_samples(rng, n, p * one(W), W, sz)
+    end
+    _binomial_samples(rng, n, p * one(R), R, sz)
+end
+
+function _binomial_samples(rng, n, p, ::Type{T}, sz) where {T}
+    draw() = _binomial_draw(rng, n, p, T)
+    isempty(asnonstatic(sz)) && return draw()
+    if sz isa StaticSizeLike
+        A = staticarray_type(Int, canonical_size(sz))
+        return A(ntuple(_ -> draw(), Val(length(A))))
+    end
+    map(_ -> draw(), CartesianIndices(asnonstatic(sz)))
+end
+
+# Condition on the middle order statistic of n independent uniforms. Below
+# that pivot only the lower uniforms can succeed. Above it the pivot and
+# all lower uniforms succeed. Each step at least halves the remaining count.
+function _binomial_draw(rng, n::Int, p, ::Type{T}) where {T}
+    k = 0
+    while n > 16
+        p <= 0 && return k
+        p >= 1 && return k + n
+        # A geometric waiting time skips failures when one outcome is rare.
+        q = min(p, 1 - p)
+        if n * q < 8
+            rate = -log1p(-q)
+            remaining, rare = n, 0
+            while remaining > 0
+                gap = randexp(rng, T) / rate
+                gap < remaining || break
+                remaining -= floor(Int, gap) + 1
+                rare += 1
+            end
+            return k + (p == q ? rare : n - rare)
+        end
+        a = n ÷ 2 + 1
+        b = n - a + 1
+        u = rand(rng, Beta(T(a), T(b); check_args = false))
+        if p < u
+            n = a - 1
+            p /= u
+        else
+            k += a
+            n = b - 1
+            p = (p - u) / (1 - u)
+        end
+    end
+    for _ in 1:n
+        k += rand(rng, T) < p
+    end
+    k
+end
 @inline function _native_precision_suffices(::Type{T}, d::Distribution) where {T<:Real}
     P = float(Distributions.partype(d))
     promote_type(P, T) == P

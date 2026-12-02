@@ -24,6 +24,27 @@ isdefined(@__MODULE__, :pmf_pvalue) || include("pmf_checks.jl")
     jlunit = AbstractComputeUnit(JLBackend())
     jlctx(T, seed) = GenContext{T}(jlunit, rootrng(jlunit, seed))
 
+    @testset "host Binomial sampling" begin
+        for T in (Float32, Float64, BigFloat), n in (5, 1000)
+            ctx = GenContext{T}(Xoshiro(17))
+            m = asmeasure(Binomial(n, T(0.3)))
+            @test rand(ctx, m) isa Int
+            @test rand(ctx, m^MeasureBase.static(4)) isa MeasureBase.StaticArrays.SVector{4,Int}
+            @test size(batched_rand_impl(ctx, m, (2, 0))) == (2, 0)
+            @test MeasureBase.testvalue(m) == quantile(Binomial(n, 0.3), 0.5)
+        end
+        for (n, p) in ((0, 0.5f0), (1000, 0f0), (1000, 1f0))
+            @test all(==(n * p), rand(GenContext{Float32}(Xoshiro(42)), asmeasure(Binomial(n, p))^8))
+        end
+        for (n, p) in ((15, 0.3f0), (17, 0.3f0), (1000, 0.03f0), (1_000_000, 0.7f0))
+            d = Binomial(n, p)
+            x = rand(GenContext{Float32}(Xoshiro(5)), asmeasure(d)^20_000)
+            reference = Binomial(n, Float64(p))
+            @test pmf_pvalue(x, reference) > 1e-8
+            @test abs(mean_zscore(x, reference)) < 6 && abs(var_zscore(x, reference)) < 6
+        end
+    end
+
     @testset "rejection driver" begin
         ctx = GenContext{Float64}(Xoshiro(1))
         # Round `i` proposes `i + param` and accepts the lanes of `script[i]`:
