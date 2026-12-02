@@ -132,13 +132,17 @@ end
 @inline _family_logd(d::Logistic, x) = MeasureBase.logdensityof_impl(StdLogistic(), (x - d.μ) / d.θ) - log(d.θ)
 @inline _family_insupport(::Logistic, x) = true
 
-# `log1p(z^2)` as `2 log(a) + log1p((b / a)^2)` for `a = max(|z|, 1)` and
-# `b = min(|z|, 1)`, so that `z^2` can't overflow:
 @inline function _family_logd(d::Cauchy, x)
     z = abs((x - d.μ) / d.σ)
-    big = z > 1
-    a, b = ifelse(big, z, one(z)), ifelse(big, one(z), z)
-    -2 * log(a) - log1p(abs2(b / a)) - logπ - log(d.σ)
+    logden = if z isa Union{Float32,Float64}
+        log1psq(z)
+    else
+        # Scale before squaring when the number type lacks an overflow-safe log1psq.
+        big = z > 1
+        a, b = ifelse(big, z, one(z)), ifelse(big, one(z), z)
+        2 * log(a) + log1p(abs2(b / a))
+    end
+    -logden - logπ - log(d.σ)
 end
 @inline _family_insupport(::Cauchy, x) = true
 

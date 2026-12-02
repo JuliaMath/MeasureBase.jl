@@ -45,7 +45,7 @@ import Statistics
 import PDMats
 
 using IrrationalConstants: log2π, logπ, logtwo, invsqrt2π
-using LogExpFunctions: logistic, log1pexp, logsubexp, logsumexp
+using LogExpFunctions: logistic, log1pexp, log1psq, logsubexp, logsumexp
 using SpecialFunctions: loggamma, logbeta, gamma_inc, gamma_inc_inv, beta_inc, beta_inc_inv
 
 using HeterogeneousComputing: real_numtype, GenContext, get_rng, get_precision, get_compute_unit, CPUnit
