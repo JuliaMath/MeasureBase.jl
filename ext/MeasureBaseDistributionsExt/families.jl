@@ -109,7 +109,7 @@ end
     if k isa Integer && 0 <= k <= 1
         return _clog(kf, λ, logarithm) - λ
     end
-    direct = _clog(kf, λ, logarithm) - λ - loggamma(kf + 1)
+    direct = _clog(kf, λ, logarithm) - λ - MeasureBase._count_logfactorial(kf)
     concentrated = (kf >= _concentrated) & (λ >= _concentrated)
     concentrated === false && return direct
     kc, λc = _atleast_concentrated(kf), _atleast_concentrated(λ)

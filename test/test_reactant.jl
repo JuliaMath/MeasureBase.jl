@@ -253,6 +253,15 @@ _plain(x::Number) = Float64(x)
         end
         test_traced(x -> logdensities(asmeasure(Poisson(2.7)), x), Float64.(rand(Poisson(2.7), 10)))
         test_traced(x -> logdensities(asmeasure(Poisson(1000f0)), x), Float32[0, 9, 10, 970, 1000, 1030])
+        unit_counts = Reactant.to_rarray(Float32[0, 1])
+        for rate in (0f0, 1f0)
+            m = asmeasure(Poisson(rate))
+            @test Array(@jit logdensities(m, unit_counts)) == Float32[-rate, log(rate) - rate]
+        end
+        poisson_score(x) = sum(logdensity_def.(Ref(asmeasure(Poisson(1f0))), x))
+        slopes = only(@jit Enzyme.gradient(Enzyme.Reverse, poisson_score, unit_counts))
+        γ = Float32(Base.MathConstants.eulergamma)
+        @test Array(slopes) ≈ [γ, γ - 1]
         n = 2^24
         p = Float32[prevfloat(1f0), 1f0 - prevfloat(1f0)]
         multinomial = asmeasure(Multinomial(n, p))

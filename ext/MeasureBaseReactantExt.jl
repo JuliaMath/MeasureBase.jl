@@ -3,6 +3,8 @@
 module MeasureBaseReactantExt
 
 using Reactant: Reactant, TracedRNumber, TracedRArray, @trace
+using EnzymeCore: ignore_derivatives
+using SpecialFunctions: loggamma
 import MeasureBase
 using MeasureBase: RealValues, IntegerValues, GenContext
 using IntervalSets: Interval, endpoints, closedendpoints
@@ -27,6 +29,19 @@ MeasureBase._convert_draw_array(::Type{TracedRNumber{T}}, X::AbstractArray{<:Any
     Reactant.TracedUtils.promote_to(Reactant.TracedRArray{T,N}, X)
 
 MeasureBase._counting_scalar(samples::Reactant.TracedRArray) = Reactant.@allowscalar only(samples)
+
+function MeasureBase._count_logfactorial(k::TracedRNumber{<:AbstractFloat})
+    y = loggamma(k + 1)
+    unit = iszero(k) | (k == 1)
+    # Device loggamma can miss zero at 1 or 2. Remove its rounding error
+    # there while retaining the derivatives of the continuous extension.
+    correction = @static if isdefined(Reactant.Ops, :ignore_derivatives)
+        ignore_derivatives(y)
+    else
+        loggamma(round(ifelse(unit, k, zero(k))) + 1)
+    end
+    y - ifelse(unit, correction, zero(y))
+end
 
 function MeasureBase._broadcast_variate_slices(f, X::Reactant.AnyTracedRArray, out::AbstractArray)
     dims = collect(1:(ndims(X) - ndims(out)))

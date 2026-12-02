@@ -3,6 +3,8 @@
 using SpecialFunctions: digamma, loggamma, logbeta
 using LogExpFunctions: log1pmx
 
+@inline _count_logfactorial(k) = loggamma(k + 1)
+
 # The Enzyme extension differentiates this normalization through its shape scores.
 _positive_logbeta(a, b) = logbeta(a, b)
 

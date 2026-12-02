@@ -61,7 +61,7 @@ MeasureBaseDistributionsMooncakeExt = ["Distributions", "Mooncake", "ChainRulesC
 MeasureBaseForwardDiffExt = "ForwardDiff"
 MeasureBaseForwardDiffPullbacksExt = "ForwardDiffPullbacks"
 MeasureBaseMooncakeExt = "Mooncake"
-MeasureBaseReactantExt = "Reactant"
+MeasureBaseReactantExt = ["Reactant", "EnzymeCore"]
 MeasureBaseTestExt = "Test"
 
 [compat]
