@@ -2,6 +2,19 @@
 
 import Enzyme
 
+@testset "Enzyme count endpoint derivatives" begin
+    for (d, x, p, slope) in (
+        (p -> Bernoulli(p; check_args = false), 0, 0.0, -1.0),
+        (p -> Bernoulli(p; check_args = false), 1, 1.0, 1.0),
+        (p -> Binomial(5, p; check_args = false), 0, 0.0, -5.0),
+        (p -> Binomial(5, p; check_args = false), 5, 1.0, 5.0),
+        (p -> Geometric(p; check_args = false), 0, 1.0, 1.0),
+        (p -> NegativeBinomial(2.5, p; check_args = false), 0, 1.0, 2.5),
+    )
+        @test only(Enzyme.gradient(Enzyme.Reverse, q -> logdensityof(asmeasure(d(q)), x), p)) == slope
+    end
+end
+
 @testset "Enzyme shape and probability derivatives" begin
     # The gamma shape derivative is an independent 50-digit reference
     # (also used in test_reference_values.jl); the beta derivatives follow

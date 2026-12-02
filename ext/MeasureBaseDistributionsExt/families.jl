@@ -6,7 +6,8 @@
 # devices and in traced code. Distributions' own implementations remain in
 # use for other families.
 
-const _Families = Union{Normal,Uniform,Exponential,Logistic,Cauchy,Laplace,LogNormal,Weibull,Gamma,Beta,Poisson,Bernoulli}
+const _CountFamilies = Union{Bernoulli,Distributions.Binomial,Distributions.Geometric,Distributions.NegativeBinomial}
+const _Families = Union{Normal,Uniform,Exponential,Logistic,Cauchy,Laplace,LogNormal,Weibull,Gamma,Beta,Poisson,_CountFamilies}
 
 # Densities relative to the base measures (Lebesgue resp. counting
 # measure), support checks are separate masks. The density formulas must
@@ -171,8 +172,48 @@ end
 @inline _family_logd(d::Poisson, x) = _poisson_logd(d.λ, x)
 @inline _family_insupport(::Poisson, x) = (x >= 0) & (x == floor(x))
 
-@inline _family_logd(d::Bernoulli, x) = ifelse(x == 1, log(d.p), log1p(-d.p))
+@inline function _family_logd(d::Bernoulli, x)
+    p = Distributions.succprob(d) + zero(x)
+    success = x == 1
+    log(ifelse(success, p, one(p))) + log1p(-ifelse(success, zero(p), p))
+end
 @inline _family_insupport(::Bernoulli, x) = (x == 0) | (x == 1)
+
+@inline _family_insupport(d::Distributions.Binomial, x) = (x >= 0) & (x <= Distributions.ntrials(d)) & (x == floor(x))
+@inline _family_insupport(::Union{Distributions.Geometric,Distributions.NegativeBinomial}, x) = (x >= 0) & isfinite(x) & (x == floor(x))
+
+# At the two binomial endpoints the score is a single logarithm. In the
+# interior, the beta density divided by n + 1 stays accurate near a large mode.
+@inline function _family_logd(d::Distributions.Binomial, x)
+    n, p0 = Distributions.params(d)
+    p = p0 + zero(x)
+    n == 0 && return zero(float(p))
+    k = ifelse(_family_insupport(d, x), x, zero(x)) + zero(p)
+    first, last = iszero(k), k == n
+    edge = first | last
+    MeasureBase._select(edge,
+        () -> n * (log1p(-ifelse(first, p, zero(p))) + log(ifelse(last, p, one(p)))),
+        () -> _beta_logd(k + 1, n - k + 1, ifelse(edge, one(p) / 2, p)) - log1p(n + zero(p)))
+end
+
+@inline function _family_logd(d::Distributions.Geometric, x)
+    p = Distributions.succprob(d) + zero(x)
+    k = ifelse(_family_insupport(d, x), x, zero(x))
+    log(p) + k * log1p(-ifelse(iszero(k), zero(p), p))
+end
+
+@inline function _family_logd(d::Distributions.NegativeBinomial, x)
+    r0, p0 = Distributions.params(d)
+    p, r = promote(p0 + zero(x), r0)
+    k = ifelse(_family_insupport(d, x), x, zero(x)) + zero(p)
+    edge = iszero(k)
+    # Multiplying the Beta(r+1,k+1) density by r/((r+k)(r+k+1))
+    # gives the negative-binomial mass without subtracting large log-gamma values.
+    MeasureBase._select(edge, () -> r * log(ifelse(edge, p, one(p))), () -> begin
+        s = r + k
+        _beta_logd(r + 1, k + 1, ifelse(edge, one(p) / 2, p)) + (log(r) - log(s)) - log1p(s)
+    end)
+end
 
 
 # Standard transports of the non-affine families: Cauchy, Laplace, Gamma

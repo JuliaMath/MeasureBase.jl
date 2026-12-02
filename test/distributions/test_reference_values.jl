@@ -22,6 +22,47 @@ const _derivatives = (
 )
 
 @testset "reference values" begin
+    @testset "count probabilities and endpoint derivatives" begin
+        ld(d, k) = logdensityof(asmeasure(d), k)
+        p = 0.3f0
+        @test ld(Bernoulli(p), true) === log(p)
+        @test ld(Bernoulli(p), 1.0) === log(Float64(p))
+        @test ld(Bernoulli(p), 0.0) === log1p(-Float64(p))
+        for (f, θ, slope) in (
+            (p -> ld(Bernoulli(p; check_args = false), 0), 0.0, -1.0),
+            (p -> ld(Bernoulli(p; check_args = false), 1), 1.0, 1.0),
+            (p -> ld(Binomial(5, p; check_args = false), 0), 0.0, -5.0),
+            (p -> ld(Binomial(5, p; check_args = false), 5), 1.0, 5.0),
+            (p -> ld(Geometric(p; check_args = false), 0), 1.0, 1.0),
+            (p -> ld(NegativeBinomial(2.5, p; check_args = false), 0), 1.0, 2.5),
+        )
+            @test iszero(f(θ))
+            for derivative in _derivatives
+                @test derivative(f, θ) == slope
+            end
+        end
+        for T in (Float32, Float64)
+            for (n, k, p) in ((5, 2, T(0.25)), (100_000, 30_000, T(0.3)))
+                q = BigFloat(p)
+                reference = loggamma(big(n + 1.0)) - loggamma(big(k + 1.0)) - loggamma(big(n - k + 1.0)) +
+                    k * log(q) + (n - k) * log1p(-q)
+                @test ld(Binomial(n, p), k) isa T
+                @test ld(Binomial(n, p), k) ≈ T(reference) rtol = 16eps(T)
+            end
+            for (r, k, p) in ((T(2.5), 3, T(0.4)), (T(100_000), 50_000, T(2 / 3)))
+                a, q = BigFloat(r), BigFloat(p)
+                reference = loggamma(a + k) - loggamma(a) - loggamma(big(k + 1.0)) + a * log(q) + k * log1p(-q)
+                @test ld(NegativeBinomial(r, p), k) isa T
+                @test ld(NegativeBinomial(r, p), k) ≈ T(reference) rtol = 16eps(T)
+            end
+            @test ld(Geometric(T(1)), 0) === zero(T)
+            @test ld(Binomial(0, T(1)), 0) === zero(T)
+            for d in (Binomial(5, T(0.3)), Geometric(T(0.5)), NegativeBinomial(T(2), T(0.3)))
+                @test logdensities(asmeasure(d), T[-1, 0.5, Inf]) == fill(-T(Inf), 3)
+            end
+        end
+    end
+
     @testset "densities of affine pushforwards" begin
         # The law of `2z` for a standard normal `z`:
         p = pushfwd(AffineMaps.Mul(2.0I(2)), StdNormal()^2)
