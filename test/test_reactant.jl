@@ -278,6 +278,15 @@ _plain(x::Number) = Float64(x)
             reference = log(BigFloat(trials)) + (trials - 1) * log(BigFloat(p[1])) + log(BigFloat(p[2]))
             @test Float64(@jit score(probabilities, counts)) ≈ reference rtol = 16eps(Float64)
         end
+        probabilities = Float32[0.375, 0.625]
+        vertex = Reactant.to_rarray(Float64[65, 0])
+        law = asmeasure(Multinomial(65, probabilities))
+        vertex_score(x) = logdensityof(law, x)
+        @test Float64(@jit vertex_score(vertex)) ≈ 65 * log(Float64(probabilities[1]))
+        slopes = only(@jit Enzyme.gradient(Enzyme.Reverse, vertex_score, vertex))
+        expected = log.(Float64.(probabilities)) .+ Base.MathConstants.eulergamma
+        expected[1] -= sum(inv, 1:65)
+        @test Array(slopes) ≈ expected
         for T in (Float32, Float64), p in (zero(T), one(T))
             m = asmeasure(Binomial(1000, p))
             counts = Reactant.to_rarray(Int32[0, 825, 1000])

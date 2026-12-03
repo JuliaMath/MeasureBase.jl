@@ -55,10 +55,9 @@ end
 
 @inline _multinomial_logfactorial(k) = loggamma(k + 1)
 
-# The factorials cancel at a vertex. Evaluate their zero difference in
-# each cell so scalar and array kernels also retain the same count tangent.
+# The factorials cancel at a vertex and retain their continuous count tangent.
 @inline _multinomial_vertex(k, p) =
-    (_multinomial_logfactorial(round(k)) - _multinomial_logfactorial(k)) + _clog(k, p, MeasureBase._multinomial_logprob)
+    _clog(k, p, MeasureBase._multinomial_logprob) - MeasureBase._integer_logfactorial_residual(k)
 
 @inline function _multinomial_cell(s, logs, mode, p, k)
     r = round(k)

@@ -4,6 +4,8 @@ using SpecialFunctions: digamma, loggamma, logbeta
 using LogExpFunctions: log1pmx
 
 @inline _count_logfactorial(k) = loggamma(k + 1)
+# At an integer count this is zero with the slope of the continuous factorial.
+@inline _integer_logfactorial_residual(k, y = loggamma(k + 1)) = y - loggamma(round(k) + 1)
 
 # The Enzyme extension differentiates this normalization through its shape scores.
 _positive_logbeta(a, b) = logbeta(a, b)
