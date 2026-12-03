@@ -165,7 +165,7 @@ function _beta_log_prefactor(α::T, β::T, x::T) where {T<:Real}
         α * _log1p_or_log(δ / p, x / p) + β * _log1p_or_log(-δ / q, (1 - x) / q) +
             log(α * q / (2 * T(π))) / 2 - _stirling_err(α) - _stirling_err(β) + _stirling_err(s)
     else
-        α * log(x) + β * log1p(-x) - logbeta(α, β)
+        α * log(x) + β * log1p(-x) - _positive_logbeta(α, β)
     end
 end
 

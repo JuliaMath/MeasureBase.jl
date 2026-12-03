@@ -94,7 +94,7 @@ end
         return (exp(lp), -expm1(lp))
     end
     y = one(T) - x
-    prefactor = _beta_logprefactor(a, b, x, y, logbeta(a, b))
+    prefactor = _beta_logprefactor(a, b, x, y, MeasureBase._positive_logbeta(a, b))
     if x <= (a + one(T)) / (a + b + 2one(T))
         lp = _beta_logcdf(a, b, x, y, prefactor)
         return (exp(lp), -expm1(lp))
@@ -124,7 +124,7 @@ end
     reflected = p > one(T) / 2
     a, b, p = reflected ? (b, a, one(T) - p) : (a, b, p)
     logp = log(p)
-    logbeta_ab = logbeta(a, b)
+    logbeta_ab = MeasureBase._positive_logbeta(a, b)
     bound = -log(nextfloat(zero(T)))
     # At half the smallest subnormal the power-series correction is negligible.
     cutoff = -bound - log(T(2))

@@ -92,6 +92,33 @@ using StructArrays: StructArray
         end
     end
 
+    @testset "Gamma and Beta with device-valued shapes" begin
+        for T in (Float32, Float64)
+            for (ds, xs) in (
+                (Gamma.(T[0.3, 2.3, 12], T[1, 1.2, 0.7]), T[0.03, 1.4, 9.0]),
+                (Beta.(T[0.5, 2.5, 2.0], T[0.5, 3.5, 12]), T[0.02, 0.7, 0.1]),
+            )
+                ms = JLArray(asmeasure.(ds))
+                ps = T[0.01, 0.4, 0.95]
+                for (f, ref, values) in (
+                    (logdensityof, logpdf, xs), (MeasureBase.smf, cdf, xs),
+                    (MeasureBase.csmf, ccdf, xs), (MeasureBase.invsmf, quantile, ps),
+                    (MeasureBase.invcsmf, cquantile, ps),
+                )
+                    actual = Array(f.(ms, JLArray(values)))
+                    @test eltype(actual) === T
+                    @test actual ≈ ref.(ds, values) rtol = 64eps(T)
+                end
+            end
+        end
+        # Integrating the standardized Gamma density at 256-bit precision
+        # gives these small tails at three standard deviations from the mean.
+        a = 1e14
+        m = asmeasure(Gamma(a))
+        @test only(Array(MeasureBase.smf.(Ref(m), JLArray([a - 3sqrt(a)])))) ≈ 0.001349896849804095
+        @test only(Array(MeasureBase.csmf.(Ref(m), JLArray([a + 3sqrt(a)])))) ≈ 0.0013498992134565815
+    end
+
     @testset "discrete families" begin
         for d in (Poisson(2.7), Bernoulli(0.3))
             m = asmeasure(d)

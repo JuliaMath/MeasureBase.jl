@@ -336,7 +336,7 @@ end
     t, other = upper ? (q, p) : (p, q)
     t >= floatmin(typeof(t)) && return _log_tail(t, other)
     a, b, u, v = upper ? promote(float(β), float(α), y, x) : promote(float(α), float(β), x, y)
-    _beta_logcdf(a, b, u, v, _beta_logprefactor(a, b, u, v, logbeta(a, b)))
+    _beta_logcdf(a, b, u, v, _beta_logprefactor(a, b, u, v, MeasureBase._positive_logbeta(a, b)))
 end
 
 # Invert a positive variate's log tail in log coordinates when its

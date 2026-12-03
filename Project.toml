@@ -47,6 +47,7 @@ ForwardDiffPullbacks = "450a3b6d-2448-4ee1-8e34-e4eb8713b605"
 Mooncake = "da2b9cff-9c12-43a0-ae48-6db2b0edb7d6"
 PDMats = "90014a1f-27ba-587c-ab20-58faa44d9150"
 Reactant = "3c362404-f566-11ee-1572-e11a4b42c853"
+SPIRVIntrinsics = "71d1d633-e7e8-4a92-83a1-de8814b09ba8"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [extensions]
@@ -62,6 +63,7 @@ MeasureBaseForwardDiffExt = "ForwardDiff"
 MeasureBaseForwardDiffPullbacksExt = "ForwardDiffPullbacks"
 MeasureBaseMooncakeExt = "Mooncake"
 MeasureBaseReactantExt = ["Reactant", "EnzymeCore"]
+MeasureBaseSPIRVIntrinsicsExt = "SPIRVIntrinsics"
 MeasureBaseTestExt = "Test"
 
 [compat]
@@ -100,6 +102,7 @@ PropertyFunctions = "0.3"
 Random = "1"
 Reactant = "0.2"
 Reexport = "1"
+SPIRVIntrinsics = "1.1.4"
 SpecialFunctions = "2.1.4"
 Static = "0.8, 1"
 StaticArrays = "1.5"
