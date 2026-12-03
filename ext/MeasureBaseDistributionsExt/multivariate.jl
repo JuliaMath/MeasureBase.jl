@@ -59,13 +59,22 @@ end
 @inline _multinomial_vertex(k, p) =
     _clog(k, p, MeasureBase._multinomial_logprob) - MeasureBase._integer_logfactorial_residual(k)
 
+# At zero probability, a positive count has a singular derivative. A zero
+# count keeps the unused formula finite when a device evaluates both branches.
+@inline function _multinomial_term(s, logs, p, k, vertex)
+    at_vertex = _multinomial_vertex(ifelse(vertex, k, zero(k)), p)
+    joint = _multinomial_poisson(s, logs, p, ifelse(vertex, zero(k), k))
+    ifelse(vertex, at_vertex, joint)
+end
+
 @inline function _multinomial_cell(s, logs, mode, p, k)
     r = round(k)
-    joint = _multinomial_poisson(s, logs, p, k)
+    vertex = iszero(k) | (k == s)
+    joint = _multinomial_term(s, logs, p, k, vertex)
     # On the support, the integer weights r/s sum to one. Each cell can add
     # its exact normalization correction and subtract its share of the mode.
     term = (joint + (s * p - r)) - (r / s) * mode
-    ifelse(iszero(k) | (k == s), _multinomial_vertex(k, p), term)
+    ifelse(vertex, joint, term)
 end
 
 # At count r, the factorial share is r * log(1/h), with
@@ -190,10 +199,11 @@ function _multinomial_columns(T, n, p, C)
         terms = _multinomial_cell.(s, log(s), _poisson_logd(s, s), T.(p), counts)
         return _masked(_column_sums(identity, terms), valid)
     end
-    terms = _column_sums(identity, _multinomial_poisson.(s, log(s), T.(p), counts))
+    vertex = _column_sums(!iszero, counts) .<= 1
+    vertex_mask = C isa AbstractVector ? vertex : reshape(vertex, 1, :)
+    terms = _column_sums(identity, _multinomial_term.(s, log(s), T.(p), counts, vertex_mask))
     concentrated = (terms .- _poisson_logd(s, s)) .+ s .* _simplex_mass_offset(p, s)
-    vertex = _column_sums(identity, _multinomial_vertex.(counts, T.(p)))
-    scores = ifelse.(_column_sums(!iszero, counts) .<= 1, vertex, concentrated)
+    scores = ifelse.(vertex, terms, concentrated)
     _masked(scores, valid)
 end
 

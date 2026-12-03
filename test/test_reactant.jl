@@ -347,6 +347,22 @@ _plain(x::Number) = Float64(x)
             @test all(isapprox.(Array(@jit gradient(p, X, mask)), expected))
             @test Array(@jit observed_gradient(X, mask))[1, 3] == (j == 3 ? -Inf : 0.0)
         end
+
+        # A single zero-mass observation retains both limiting slopes in default reverse mode.
+        score(q, x) = sum(MeasureBase._multinomial_logpdf(6, q, x))
+        weight_gradient(q, x) = first(Enzyme.gradient(Enzyme.Reverse, score, q, Enzyme.Const(x)))
+        for T in (Float32, Float64)
+            probabilities = T[0, 0.3, 0.7]
+            law = asmeasure(Multinomial(6, probabilities))
+            observed_score = x -> sum(logdensities(law, x))
+            q = Reactant.to_rarray(probabilities)
+            for counts in ([1.0, 2.0, 3.0], [6.0, 0.0, 0.0])
+                x = Reactant.to_rarray(reshape(counts, :, 1))
+                slopes = only(@jit Enzyme.gradient(Enzyme.Reverse, observed_score, x))
+                @test Array(slopes)[1] == -Inf
+                @test Array(@jit weight_gradient(q, x))[1] == Inf
+            end
+        end
     end
 
     # Draws take the context with its Reactant RNG as an argument of the

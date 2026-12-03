@@ -306,11 +306,12 @@ the shape parameters of the incomplete gamma and beta functions, Zygote
 gives zeros for them. Mooncake is recommended for these distributions.
 
 In Multinomial batches, a positive count at a zero probability has
-limiting probability derivative `+Inf`. Native ForwardDiff, Zygote,
-Mooncake and reverse Enzyme preserve this derivative for a selected
-column and give zero contribution from unselected columns. Reactant's
-default reverse mode can propagate `NaN` from an unselected zero-mass
-column. Use `Reactant.@jit Enzyme.gradient(Enzyme.set_strong_zero(Enzyme.Reverse), f, p)`
+limiting probability derivative `+Inf` and floating-count derivative `-Inf`.
+Native ForwardDiff, Zygote, Mooncake and reverse Enzyme preserve the
+probability derivative for a selected column and give zero contribution
+from unselected columns. Reactant's default reverse mode can propagate
+`NaN` from an unselected zero-mass column. Use
+`Reactant.@jit Enzyme.gradient(Enzyme.set_strong_zero(Enzyme.Reverse), f, p)`
 for such batches.
 
 ## Measure combinators
