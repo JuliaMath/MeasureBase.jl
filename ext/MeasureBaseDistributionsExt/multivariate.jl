@@ -68,6 +68,32 @@ end
     ifelse(iszero(k) | (k == s), _multinomial_vertex(k, p), term)
 end
 
+# At count r, the factorial share is r * log(1/h), with
+# h = (r!)^(1/r) / (n!)^(1/n). Centering log(p/h) keeps modes accurate.
+function _multinomial_fixed_trials(n, p, counts)
+    logroot = loggamma(Float64(n) + 1) / n
+    table = map(0:n) do r
+        iszero(r) && return (1f0, 0f0)
+        h = exp(loggamma(Float64(r) + 1) / r - logroot)
+        hi = Float32(h)
+        (hi, Float32(log1p((hi - h) / h)))
+    end
+    i = round.(Int32, counts) .+ Int32(1)
+    _column_sums(identity, _multinomial_fixed_cell.(counts, p, first.(table)[i], last.(table)[i]))
+end
+
+@inline function _multinomial_fixed_cell(k, p, h, correction)
+    edge = p <= floatmin(Float32)
+    q = ifelse(edge, one(p), p)
+    near = abs(q - h) < h / 2
+    delta = ifelse(near, (q - h) / h, zero(p))
+    ratio = ifelse(near, log1p(delta), MeasureBase._multinomial_logprob(q / h))
+    r = round(k)
+    a = log(h) - correction
+    raw = _clog(k, ifelse(edge, p, one(p)), MeasureBase._multinomial_logprob) - r * a
+    ifelse(edge, raw, k * (ratio + correction) + (k - r) * a) - MeasureBase._integer_logfactorial_residual(k)
+end
+
 function _multinomial_point(T, n, p, x)
     kmax = _multinomial_max(n, x)
     kmax < 0 && return T(-Inf)
@@ -145,6 +171,10 @@ function _multinomial_columns(T, n, p, C)
     valid = _multinomial_valid(n, C)
     mask = C isa AbstractVector ? valid : reshape(valid, 1, :)
     counts = ifelse.(mask, T.(C), zero(T))
+    # The compiled table holds two Float32 constants per possible count.
+    if n isa Int && 0 < n <= min(size(C, 1), 1024) && typeof(eps(T)) === Float32 && !MeasureBase._values_known(C)
+        return _masked(_multinomial_fixed_trials(n, T.(p), counts), valid)
+    end
     s = T(max(n, 1))
     # The product of a Float32 probability and this many trials fits exactly
     # in a Float64 significand. Wider products require the split normalization.
