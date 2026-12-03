@@ -147,7 +147,9 @@ end
 Base.reduce_empty(::typeof(_multinomial_add), ::Type{UInt}) = UInt(0)
 @inline function _multinomial_count(k, n)
     valid = (k == floor(k)) & (k >= 0) & (k <= n)
-    ifelse(valid, ceil(UInt, ifelse(valid, k, zero(k))), typemax(UInt))
+    # A traced predicate carries the device's unsigned scalar type through promotion.
+    U = promote_type(UInt, typeof(valid))
+    ifelse(valid, convert(U, ifelse(valid, k, zero(k))), typemax(UInt))
 end
 _multinomial_total(C::AbstractVector) = reduce(_multinomial_add, C; init = UInt(0))
 _multinomial_total(C::AbstractMatrix) = vec(reduce(_multinomial_add, C; dims = 1, init = UInt(0)))

@@ -266,17 +266,19 @@ _plain(x::Number) = Float64(x)
             law = asmeasure(Multinomial(64, p))
             fixed_score(x) = logdensityof(law, x)
             coefficient = binomial(big(64), 8) * binomial(big(56), 24)
-            for T in (Float32, Float64)
-                counts = 64 .* T.(p)
+            for T in (Int32, Float32, Float64)
+                counts = T.(64 .* p)
                 batch = Reactant.to_rarray(hcat(counts, 2 .* counts))
                 scores = Array(@jit logdensities(law, batch))
                 reference = log(BigFloat(coefficient)) + sum(i -> counts[i] * log(BigFloat(p[i])), 1:3)
-                @test eltype(scores) === T
-                @test scores[1] ≈ reference rtol = 8eps(T)
+                @test eltype(scores) === promote_type(eltype(p), T)
+                @test scores[1] ≈ reference rtol = 8eps(eltype(scores))
                 @test scores[2] == -Inf
-                slopes = only(@jit Enzyme.gradient(Enzyme.Reverse, fixed_score, Reactant.to_rarray(counts)))
-                expected = log(Float64(p[1])) + Base.MathConstants.eulergamma - sum(inv, 1:8)
-                @test Array(slopes)[1] ≈ expected rtol = 8eps(T)
+                if T <: AbstractFloat
+                    slopes = only(@jit Enzyme.gradient(Enzyme.Reverse, fixed_score, Reactant.to_rarray(counts)))
+                    expected = log(Float64(p[1])) + Base.MathConstants.eulergamma - sum(inv, 1:8)
+                    @test Array(slopes)[1] ≈ expected rtol = 8eps(T)
+                end
             end
         end
         n = 2^24
