@@ -61,7 +61,9 @@ end
 
 # At zero probability, a positive count has a singular derivative. A zero
 # count keeps the unused formula finite when a device evaluates both branches.
-@inline function _multinomial_term(s, logs, p, k, vertex)
+@inline function _multinomial_term(s, logs, probability, k, vertex)
+    # Converting inside the broadcast keeps a captured probability vector in one array.
+    p = oftype(k, probability)
     at_vertex = _multinomial_vertex(ifelse(vertex, k, zero(k)), p)
     joint = _multinomial_poisson(s, logs, p, ifelse(vertex, zero(k), k))
     ifelse(vertex, at_vertex, joint)
@@ -196,12 +198,12 @@ function _multinomial_columns(T, n, p, C)
     # The product of a Float32 probability and this many trials fits exactly
     # in a Float64 significand. Wider products require the split normalization.
     if n isa Integer && mixed && n <= maxintfloat(Float64) / maxintfloat(Float32)
-        terms = _multinomial_cell.(s, log(s), _poisson_logd(s, s), T.(p), counts)
+        terms = _multinomial_cell.(s, log(s), _poisson_logd(s, s), p, counts)
         return _masked(_column_sums(identity, terms), valid)
     end
     vertex = _column_sums(!iszero, counts) .<= 1
     vertex_mask = C isa AbstractVector ? vertex : reshape(vertex, 1, :)
-    terms = _column_sums(identity, _multinomial_term.(s, log(s), T.(p), counts, vertex_mask))
+    terms = _column_sums(identity, _multinomial_term.(s, log(s), p, counts, vertex_mask))
     concentrated = (terms .- _poisson_logd(s, s)) .+ s .* _simplex_mass_offset(p, s)
     scores = ifelse.(vertex, terms, concentrated)
     _masked(scores, valid)

@@ -281,6 +281,18 @@ _plain(x::Number) = Float64(x)
                 end
             end
         end
+        # Captured probability vectors stay one array in both general Multinomial kernels.
+        for (P, trials) in ((Float64, 64), (Float32, 1025))
+            probabilities = P.(1:512)
+            probabilities ./= sum(probabilities)
+            law = asmeasure(Multinomial(trials, probabilities))
+            captured_scores = x -> logdensities(law, x)
+            counts = zeros(512, 1)
+            counts[1], counts[end] = 1, trials - 1
+            scores = Array(@jit captured_scores(Reactant.to_rarray(counts)))
+            expected = log(trials) + log(Float64(first(probabilities))) + (trials - 1) * log(Float64(last(probabilities)))
+            @test only(scores) ≈ expected rtol = 16eps(Float64)
+        end
         n = 2^24
         p = Float32[prevfloat(1f0), 1f0 - prevfloat(1f0)]
         multinomial = asmeasure(Multinomial(n, p))
