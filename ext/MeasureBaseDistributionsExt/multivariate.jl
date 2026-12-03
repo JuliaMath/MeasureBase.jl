@@ -85,7 +85,8 @@ function _multinomial_fixed_trials(n, p, counts)
     _column_sums(identity, _multinomial_fixed_cell.(counts, p, first.(table)[i], last.(table)[i]))
 end
 
-@inline function _multinomial_fixed_cell(k, p, h, correction)
+@inline function _multinomial_fixed_cell(k, probability, h, correction)
+    p = oftype(k, probability)
     edge = p <= floatmin(Float32)
     q = ifelse(edge, one(p), p)
     near = abs(q - h) < h / 2
@@ -177,7 +178,7 @@ function _multinomial_columns(T, n, p, C)
     # Bound the two constants per count and share them across columns.
     mixed = typeof(eps(T)) === Float64 && typeof(eps(float(eltype(p)))) === Float32
     if n isa Int && 0 < n <= min(size(C, 1), 1024) && (typeof(eps(T)) === Float32 || mixed) && !MeasureBase._values_known(C)
-        return _masked(_multinomial_fixed_trials(n, T.(p), counts), valid)
+        return _masked(_multinomial_fixed_trials(n, p, counts), valid)
     end
     s = T(max(n, 1))
     # The product of a Float32 probability and this many trials fits exactly
