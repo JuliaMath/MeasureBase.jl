@@ -133,7 +133,7 @@ function _multinomial_point(T, n, p, x)
             h = round(q / u) * u
             hi += h
             lo += q - h
-            joint += _multinomial_poisson(s, logs, q, T(x[i]))
+            joint += _multinomial_poisson(s, logs, q, C(x[i]))
         end
         return (joint - _poisson_logd(s, s)) + s * ((hi - 1) + lo)
     end

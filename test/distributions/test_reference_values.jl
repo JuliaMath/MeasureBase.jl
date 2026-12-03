@@ -53,6 +53,7 @@ const _derivatives = (
             (p -> ld(Bernoulli(p; check_args = false), 1), 1.0, 1.0),
             (p -> ld(Binomial(5, p; check_args = false), 0), 0.0, -5.0),
             (p -> ld(Binomial(5, p; check_args = false), 5), 1.0, 5.0),
+            (λ -> ld(Poisson(λ; check_args = false), 0), 0.0, -1.0),
             (p -> ld(Geometric(p; check_args = false), 0), 1.0, 1.0),
             (p -> ld(NegativeBinomial(2.5, p; check_args = false), 0), 1.0, 2.5),
         )
@@ -60,6 +61,9 @@ const _derivatives = (
             for derivative in _derivatives
                 @test derivative(f, θ) == slope
             end
+        end
+        for k in (1, 2.0), derivative in _derivatives
+            @test derivative(λ -> ld(Poisson(λ; check_args = false), k), 0.0) == Inf
         end
         # An interior count has zero mass at either probability endpoint.
         for (n, k) in ((14, 5), (21, 10)), (p, slope) in ((0.0, Inf), (1.0, -Inf))
@@ -157,11 +161,13 @@ const _derivatives = (
         end
         columns = [0 1 1; 3 3 2; 3 3 3]
         scores(p) = logdensities(asmeasure(Multinomial(6, p; check_args = false)), columns)
+        concentrated(q) = logdensityof(asmeasure(Multinomial(1024, q; check_args = false)), [1, 511, 512])
         p = [0.0, 0.3, 0.7]
         for derivative in _derivatives
             for (j, expected) in enumerate(([0.0, 10.0, 30/7], zeros(3), [Inf, 20/3, 30/7]))
                 @test all(isapprox.(derivative(q -> scores(q)[j], p), expected))
             end
+            @test all(isapprox.(derivative(concentrated, p), [Inf, 511 / p[2], 512 / p[3]]))
         end
         p16 = Float16[1/8, 3/8, 1/2]
         n = 2^16

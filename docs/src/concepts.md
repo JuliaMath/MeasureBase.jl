@@ -309,10 +309,12 @@ In Multinomial batches, a positive count at a zero probability has
 limiting probability derivative `+Inf` and floating-count derivative `-Inf`.
 Native ForwardDiff, Zygote, Mooncake and reverse Enzyme preserve the
 probability derivative for a selected column and give zero contribution
-from unselected columns. Reactant's default reverse mode can propagate
-`NaN` from an unselected zero-mass column. Use
+from unselected columns. Reactant's default reverse mode and native Enzyme
+count gradients can propagate `NaN` from an unselected zero-mass column.
+Use Enzyme's strong-zero mode for these batches. For example, use
 `Reactant.@jit Enzyme.gradient(Enzyme.set_strong_zero(Enzyme.Reverse), f, p)`
-for such batches.
+with Reactant. ForwardDiff's `nansafe_mode` preference preserves inactive
+directions when differentiating floating counts at zero probabilities.
 
 ## Measure combinators
 

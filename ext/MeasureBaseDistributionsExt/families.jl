@@ -104,7 +104,8 @@ end
 
 # Log-probability of the Poisson distribution at `|k|`:
 @inline function _poisson_logd(λ, k, logarithm = log)
-    kf = abs(k) + zero(float(λ))
+    # Promote the count precision without giving a constant count the rate's tangent.
+    kf = abs(k) + zero(float(MeasureBase._count_value(λ)))
     # Both factorials are one. Floating observations retain their log-gamma derivative.
     if k isa Integer && 0 <= k <= 1
         return _clog(kf, λ, logarithm) - λ
