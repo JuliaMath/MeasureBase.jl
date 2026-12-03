@@ -31,6 +31,12 @@ MeasureBase._convert_draw_array(::Type{TracedRNumber{T}}, X::AbstractArray{<:Any
 MeasureBase._counting_scalar(samples::Reactant.TracedRArray) = Reactant.@allowscalar only(samples)
 
 @static if isdefined(Reactant.Ops, :ignore_derivatives)
+    # The count-table scale is constant, so the centered ratio has the weight derivatives of log(q).
+    @inline function MeasureBase._multinomial_centered_logratio(q::TracedRNumber{<:AbstractFloat}, ratio)
+        within_autodiff() || return ratio
+        lq = MeasureBase._multinomial_logprob(q)
+        ignore_derivatives(ratio) + (lq - ignore_derivatives(lq))
+    end
     @inline function MeasureBase._integer_logfactorial_residual(k::TracedRNumber{<:AbstractFloat}, y)
         within_autodiff() ? y - ignore_derivatives(y) : zero(y)
     end

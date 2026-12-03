@@ -187,6 +187,7 @@ function _dirichlet_logpdf end
 function _multinomial_logpdf end
 # For a zero weight, only a nonzero sensitivity contributes its infinite rate.
 @inline _multinomial_logprob(p) = log(p)
+@inline _multinomial_centered_logratio(q, ratio) = ratio
 @inline _multinomial_logprob_delta(δ, p) = iszero(δ) ? zero(δ) : δ / p
 function _gamma_cdf_impl end
 function _gamma_ccdf_impl end

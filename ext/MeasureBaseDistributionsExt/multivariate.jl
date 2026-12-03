@@ -92,6 +92,7 @@ end
     near = abs(q - h) < h / 2
     delta = ifelse(near, (q - h) / h, zero(p))
     ratio = ifelse(near, log1p(delta), MeasureBase._multinomial_logprob(q / h))
+    ratio = MeasureBase._multinomial_centered_logratio(q, ratio)
     r = round(k)
     a = log(h) - correction
     raw = _clog(k, ifelse(edge, p, one(p)), MeasureBase._multinomial_logprob) - r * a
