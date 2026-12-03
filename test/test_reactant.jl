@@ -263,13 +263,16 @@ _plain(x::Number) = Float64(x)
         γ = Float32(Base.MathConstants.eulergamma)
         @test Array(slopes) ≈ [γ, γ - 1]
         let p = vcat(Float32[1/8, 3/8, 1/2], zeros(Float32, 61))
-            counts = 64 .* p
             law = asmeasure(Multinomial(64, p))
-            batch = Reactant.to_rarray(hcat(counts, 2 .* counts))
-            scores = Array(@jit logdensities(law, batch))
-            reference = logpdf(Multinomial(64, Float64.(p)), Int.(counts))
-            @test scores[1] ≈ reference rtol = 8eps(Float32)
-            @test scores[2] == -Inf
+            coefficient = binomial(big(64), 8) * binomial(big(56), 24)
+            for T in (Float32, Float64)
+                counts = 64 .* T.(p)
+                batch = Reactant.to_rarray(hcat(counts, 2 .* counts))
+                scores = Array(@jit logdensities(law, batch))
+                reference = log(BigFloat(coefficient)) + sum(i -> counts[i] * log(BigFloat(p[i])), 1:3)
+                @test scores[1] ≈ reference rtol = 8eps(T)
+                @test scores[2] == -Inf
+            end
         end
         n = 2^24
         p = Float32[prevfloat(1f0), 1f0 - prevfloat(1f0)]

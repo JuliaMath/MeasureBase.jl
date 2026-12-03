@@ -71,12 +71,15 @@ end
 # At count r, the factorial share is r * log(1/h), with
 # h = (r!)^(1/r) / (n!)^(1/n). Centering log(p/h) keeps modes accurate.
 function _multinomial_fixed_trials(n, p, counts)
-    logroot = loggamma(Float64(n) + 1) / n
+    F = typeof(eps(eltype(counts)))
+    s = Float64(n)
+    mode = _poisson_logd(s, n) / n
     table = map(0:n) do r
-        iszero(r) && return (1f0, 0f0)
-        h = exp(loggamma(Float64(r) + 1) / r - logroot)
-        hi = Float32(h)
-        (hi, Float32(log1p((hi - h) / h)))
+        iszero(r) && return (one(F), zero(F))
+        center = _poisson_logd(Float64(r), r) / r - mode
+        hi = F((r / s) * exp(-center))
+        # log(hi/h) = log1p((n*hi-r)/r) + center, including the rounding error in hi.
+        (hi, F(log1p(fma(s, Float64(hi), -Float64(r)) / r) + center))
     end
     i = round.(Int32, counts) .+ Int32(1)
     _column_sums(identity, _multinomial_fixed_cell.(counts, p, first.(table)[i], last.(table)[i]))
@@ -171,15 +174,15 @@ function _multinomial_columns(T, n, p, C)
     valid = _multinomial_valid(n, C)
     mask = C isa AbstractVector ? valid : reshape(valid, 1, :)
     counts = ifelse.(mask, T.(C), zero(T))
-    # The compiled table holds two Float32 constants per possible count.
-    if n isa Int && 0 < n <= min(size(C, 1), 1024) && typeof(eps(T)) === Float32 && !MeasureBase._values_known(C)
+    # Bound the two constants per count and share them across columns.
+    mixed = typeof(eps(T)) === Float64 && typeof(eps(float(eltype(p)))) === Float32
+    if n isa Int && 0 < n <= min(size(C, 1), 1024) && (typeof(eps(T)) === Float32 || mixed) && !MeasureBase._values_known(C)
         return _masked(_multinomial_fixed_trials(n, T.(p), counts), valid)
     end
     s = T(max(n, 1))
     # The product of a Float32 probability and this many trials fits exactly
     # in a Float64 significand. Wider products require the split normalization.
-    if n isa Integer && typeof(eps(T)) === Float64 && typeof(eps(float(eltype(p)))) === Float32 &&
-       n <= maxintfloat(Float64) / maxintfloat(Float32)
+    if n isa Integer && mixed && n <= maxintfloat(Float64) / maxintfloat(Float32)
         terms = _multinomial_cell.(s, log(s), _poisson_logd(s, s), T.(p), counts)
         return _masked(_column_sums(identity, terms), valid)
     end
