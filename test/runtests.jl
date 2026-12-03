@@ -71,12 +71,18 @@ include("distributions/test_distributions.jl")
 TEST_REACTANT && include("test_reactant.jl")
 
 @testset "Loaded extension ambiguities" begin
-    names = keys(Pkg.TOML.parsefile(pkgdir(MeasureBase, "Project.toml"))["extensions"])
+    project = Pkg.TOML.parsefile(pkgdir(MeasureBase, "Project.toml"))
     extensions = Module[]
-    for name in names
+    for name in keys(project["extensions"])
         name == "MeasureBaseReactantExt" && !TEST_REACTANT && continue
         ext = Base.get_extension(MeasureBase, Symbol(name))
-        @test ext isa Module
+        if name == "MeasureBaseSPIRVIntrinsicsExt"
+            # JLArrays 0.5 loads the SPIR-V compiler on its PoCL backend.
+            spirv = Base.PkgId(Base.UUID(project["weakdeps"]["SPIRVIntrinsics"]), "SPIRVIntrinsics")
+            @test (ext isa Module) == haskey(Base.loaded_modules, spirv)
+        else
+            @test ext isa Module
+        end
         isnothing(ext) || push!(extensions, ext)
     end
     @test isempty(Test.detect_ambiguities(MeasureBase, extensions...; recursive = true))
