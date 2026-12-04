@@ -167,3 +167,57 @@ convert_realtype(::Type{T}, x::Union{Tuple,NamedTuple}) where {T<:Real} =
     map(Base.Fix1(convert_realtype, T), x)
 convert_realtype(::Type{T}, x::AbstractArray) where {T<:Real} =
     map(Base.Fix1(convert_realtype, T), x)
+
+# Regularized incomplete gamma and beta functions and their inverses, with
+# the log-densities of the standard gamma and beta distributions for their
+# derivatives. Implemented in the Distributions extension, differentiated
+# in the autodiff extensions (see also `_gamma_cdf_dshape` and
+# `_beta_cdf_dshape`):
+function _gamma_cdf end
+function _gamma_ccdf end
+function _gamma_quantile end
+function _gamma_cquantile end
+function _beta_cdf end
+function _beta_cdf_pair end
+function _beta_quantile end
+function _beta_quantile_pair end
+function _gamma_logpdf end
+function _beta_logpdf end
+function _dirichlet_logpdf end
+function _multinomial_logpdf end
+# For a zero weight, only a nonzero sensitivity contributes its infinite rate.
+@inline _multinomial_logprob(p) = log(p)
+@inline _multinomial_centered_logratio(q, ratio) = ratio
+@inline _multinomial_logprob_delta(δ, p) = iszero(δ) ? zero(δ) : δ / p
+function _gamma_cdf_impl end
+function _gamma_ccdf_impl end
+function _gamma_quantile_impl end
+function _gamma_cquantile_impl end
+function _beta_cdf_pair_impl end
+function _beta_quantile_pair_impl end
+
+# The dual number type among the arguments of such a function, `Nothing`
+# for plain numbers (the ForwardDiff extension adds dual numbers):
+@inline _dualtag() = Nothing
+@inline _dualtag(::Number, rest::Number...) = _dualtag(rest...)
+@inline _positive_finite(x) = isfinite(x) & (x > 0)
+# Support and outcome decisions compare the observation's primal value.
+@inline _count_value(x) = x
+
+# Distributions implementation hooks, specialized for dual numbers in the
+# ForwardDiff extension:
+function _trafo_logcdf_impl end
+function _trafo_logccdf_impl end
+function _trafo_quantile_impl end
+function _trafo_cquantile_impl end
+function _dist_quantile end
+function _dist_cquantile end
+function _dist_call end
+function _dist_params_numtype end
+
+# Transports of univariate distributions to and from StdLogistic via their
+# preferred standard measure, implemented in the Distributions extension
+# (with ForwardDiff rules for reverse-mode AD in the ForwardDiffPullbacks
+# extension):
+function _to_logistic_via end
+function _from_logistic_via end
