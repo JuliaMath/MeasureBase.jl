@@ -6,6 +6,10 @@ if Sys.islinux() && Sys.ARCH === :i686
     Pkg.add(name = "JLArrays", version = "0.4")
 end
 
+# Reactant, Enzyme and LLVM must come from the same resolved test environment.
+const TEST_REACTANT = haskey(Pkg.project().dependencies, "Reactant") &&
+    Sys.WORD_SIZE == 64 && (Sys.islinux() || Sys.isapple()) && isempty(VERSION.prerelease)
+
 using Test
 using Base.Iterators: take
 using Random
@@ -38,6 +42,9 @@ include("smf.jl")
 include("moments.jl")
 include("domains.jl")
 
+include("test_mooncake.jl")
+include("test_zygote.jl")
+
 include("measure_operators.jl")
 include("public_api.jl")
 include("contracts.jl")
@@ -57,3 +64,25 @@ include("combinators/product.jl")
 
 include("rand.jl")
 include("rand_batched.jl")
+
+include("distributions/test_distributions.jl")
+
+TEST_REACTANT && include("test_reactant.jl")
+
+@testset "Loaded extension ambiguities" begin
+    project = Pkg.TOML.parsefile(pkgdir(MeasureBase, "Project.toml"))
+    extensions = Module[]
+    for name in keys(project["extensions"])
+        name == "MeasureBaseReactantExt" && !TEST_REACTANT && continue
+        ext = Base.get_extension(MeasureBase, Symbol(name))
+        if name == "MeasureBaseSPIRVIntrinsicsExt"
+            # JLArrays 0.5 loads the SPIR-V compiler on its PoCL backend.
+            spirv = Base.PkgId(Base.UUID(project["weakdeps"]["SPIRVIntrinsics"]), "SPIRVIntrinsics")
+            @test (ext isa Module) == haskey(Base.loaded_modules, spirv)
+        else
+            @test ext isa Module
+        end
+        isnothing(ext) || push!(extensions, ext)
+    end
+    @test isempty(Test.detect_ambiguities(MeasureBase, extensions...; recursive = true))
+end
