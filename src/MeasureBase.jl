@@ -247,4 +247,45 @@ include("moments.jl")
 
 #include("implicitmaps.jl")
 
+include("measure_operators.jl")
+
+using .MeasureOperators
+export ⋄, ⊙, ▷, ⊗, ∫, ∫exp, 𝒹, log𝒹
+
+include("interface.jl")
+
+using .Interface
+
+# Public but not exported: extension points and internals for measure
+# implementations.
+@compat public MeasureOperators,
+    # Densities:
+    logdensityof_impl, batched_logdensityof_impl, batched_logdensity_def,
+    logdensityof_with_rest, batched_logdensityof_with_rest,
+    logdensity_rel_def, as_integrand, as_integrand_exp,
+    # Random variates:
+    GenContext, rand_impl, batched_rand_impl, convert_realtype,
+    # Transport:
+    transport_def, batched_transport_def,
+    transport_to_std, transport_from_std,
+    transport_to_std_with_rest, transport_from_std_with_rest,
+    batched_transport_to_std, batched_transport_from_std,
+    batched_transport_to_std_with_rest, batched_transport_from_std_with_rest,
+    preferred_stdmeasure, promote_stdmeasure, StdMeasure, AnyStdMeasure,
+    NoStdTransport, stdconvert, TransportFunction,
+    # Measurable spaces, sizes, degrees of freedom and argument checks:
+    mspace_ndims, stream_ndims, mspace_flatsize, mspace_elsize, NoMSpaceElementSize, fixed_stream_size,
+    SizeLike, size_tuple, static,
+    checked_arg, NoDOF, NoFastDOF, NoFastInsupport,
+    # Masses:
+    AbstractUnknownMass, UnknownMass, UnknownFiniteMass,
+    # Measure types and accessors:
+    pwr_base, pwr_axes, pwr_size, atomof, DensityMeasure, AsMeasure, StdSimplex,
+    MeasureJoin, OpaqueRoot,
+    transportmeasure, tpmeasure_split_combined,
+    Bind, MKernel, kernelmeasure, valuecombinator, combinedmeasures,
+    gettransform, batched_apply, TransformVolCorr, NoVolCorr, WithVolCorr,
+    # Test utilities for measure implementations:
+    Interface
+
 end # module MeasureBase
