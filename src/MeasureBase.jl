@@ -223,12 +223,14 @@ include("combinators/transformedmeasure.jl")
 include("combinators/reshape.jl")
 include("combinators/weighted.jl")
 include("combinators/normalized.jl")
+include("combinators/superpose.jl")
 include("combinators/restricted.jl")
 
 include("standard/stduniform.jl")
 include("standard/stdexponential.jl")
 include("standard/stdlogistic.jl")
 include("standard/stdnormal.jl")
+include("combinators/half.jl")
 
 #include("implicitmaps.jl")
 
