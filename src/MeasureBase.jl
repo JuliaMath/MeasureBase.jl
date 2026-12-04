@@ -225,6 +225,7 @@ include("combinators/weighted.jl")
 include("combinators/normalized.jl")
 include("combinators/superpose.jl")
 include("combinators/product.jl")
+include("combinators/power.jl")
 include("combinators/restricted.jl")
 include("combinators/conditional.jl")
 
