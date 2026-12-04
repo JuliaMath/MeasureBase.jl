@@ -21,6 +21,7 @@ using MeasureBase.Interface: test_interface, test_smf
 
 include("test_aqua.jl")
 
+
 include("test_primitive.jl")
 include("test_standard.jl")
 include("test_basics.jl")
@@ -86,3 +87,5 @@ TEST_REACTANT && include("test_reactant.jl")
     end
     @test isempty(Test.detect_ambiguities(MeasureBase, extensions...; recursive = true))
 end
+
+include("test_docs.jl")
