@@ -64,7 +64,7 @@ makedocs(
 )
 
 deploydocs(
-    repo = "github.com/juliamath/MeasureBase.jl.git",
+    repo = "github.com/JuliaMath/MeasureBase.jl.git",
     forcepush = true,
     push_preview = true,
 )
