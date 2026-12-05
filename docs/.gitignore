@@ -1,2 +1,5 @@
 build/
 site/
+src/tutorial.*
+src/measurebase_tutorial.*
+src/implementing_measures.md

@@ -7,6 +7,7 @@
 VERSION >= v"1.11" || error("Building the documentation requires Julia 1.11 or later to identify public extension APIs.")
 
 using Documenter
+using Literate
 using MeasureBase
 
 # Doctest setup
@@ -29,6 +30,15 @@ module MeasureBaseDocs
     end
 end
 
+gen_content_dir = joinpath(@__DIR__, "src")
+tutorial_src = joinpath(@__DIR__, "src", "tutorial_lit.jl")
+Literate.markdown(tutorial_src, gen_content_dir, name = "tutorial", documenter = true, credit = true)
+Literate.notebook(tutorial_src, gen_content_dir, execute = false, name = "measurebase_tutorial", documenter = true, credit = true)
+Literate.script(tutorial_src, gen_content_dir, keep_comments = false, name = "measurebase_tutorial", documenter = true, credit = false)
+
+implementing_src = joinpath(@__DIR__, "src", "implementing_measures_lit.jl")
+Literate.markdown(implementing_src, gen_content_dir, name = "implementing_measures", documenter = true, credit = true)
+
 makedocs(
     sitename = "MeasureBase",
     modules = [MeasureBase, MeasureBase.MeasureOperators],
@@ -38,6 +48,8 @@ makedocs(
     ),
     pages = [
         "Home" => "index.md",
+        "Tutorial" => "tutorial.md",
+        "Implementing measures" => "implementing_measures.md",
         "Concepts" => "concepts.md",
         "API" => "api.md",
         "Extension API" => "extensions.md",
