@@ -4,6 +4,6 @@ using Pkg
 withenv("JULIA_PKG_PRECOMPILE_AUTO" => "0") do
     Pkg.add(
         url = "https://github.com/oschulz/HeterogeneousComputing.jl",
-        rev = "22939c0c25b1b9ebbc7b526d7fe231208c9e0156",
+        rev = "213856785d22ad8fadb6ef631f0476f045684ef8",
     )
 end
