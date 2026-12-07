@@ -31,6 +31,15 @@ using LinearAlgebra: I
     @test @inferred(preferred_stdmeasure(productmeasure([asmeasure(Normal(i, 1)) for i in 1:3]))) === StdNormal
     @test @inferred(preferred_stdmeasure(product_distribution([Beta(2, 3), Beta(1, 1)]))) === StdLogistic
 
+    z = 1 + im
+    normal = asmeasure(Normal())
+    @test !insupportof(normal, z)
+    @test_throws ArgumentError logdensityof(normal, z)
+    @test_throws ArgumentError logdensities(asmeasure(Laplace()), [z])
+    @test_throws ArgumentError logdensities(normal, ComplexF32[])
+    normal_product = productmeasure([Normal(), Normal(1, 2)])
+    @test_throws ArgumentError logdensities(normal_product, fill(z, 2, 2))
+
     # Wrong variate sizes throw instead of broadcasting singleton dimensions:
     for (m, x) in [(asmeasure(MvNormal(zeros(2), I(2))), [0.0]), (asmeasure(MvNormal(zeros(2), I(2))), zeros(3)), (asmeasure(Dirichlet(ones(3))), [1.0])]
         @test_throws ArgumentError logdensityof(m, x)

@@ -123,9 +123,9 @@ logdensityof(asmeasure(Poisson(3.0)), 2) ≈ logpdf(Poisson(3.0), 2)
 
 # ## Random variates
 #
-# `rand` draws variates of measures with finite mass, from their normalized
-# law. It takes an optional random number generator and an optional
-# floating-point type:
+# `rand(μ)` draws from the standard normal measure defined above. Scaling it
+# by a positive finite constant preserves its sampling law. `rand` takes an
+# optional random number generator and an optional floating-point type.
 
 using Random
 
@@ -175,10 +175,10 @@ logdensityof(spike_and_slab, 0.0) ≈ log(0.2)
 
 # ### Truncation
 #
-# `truncate` restricts a measure with real variates to an interval. The
-# result keeps the density of the original measure, so its mass is the mass
-# of the original measure on the interval. Normalizing it gives the
-# conditional distribution:
+# `truncate` restricts a measure with real scalar variates to an interval.
+# It requires an atom-free root measure and a Stieltjes measure function
+# `smf`. The restriction keeps the original density on the interval.
+# Normalizing a restriction of positive finite mass gives the conditional law.
 
 t = truncate(StdNormal(), 1..3)
 massof(t)
@@ -222,6 +222,13 @@ hierarchical = mbind(productmeasure((μ = StdNormal(), σ = StdExponential())), 
     productmeasure((x = pushfwd(MulAdd(θ.σ, θ.μ), StdNormal())^2,))
 end
 
+# `rand` draws the primary value first, then draws from the normalized
+# conditional law at that value. This samples the normalized joint law when
+# the conditional mass is constant, as it is here. A varying conditional
+# mass reweights the primary measure in the normalized joint law. For a
+# bind `μ` whose primary is a finite sum of weighted point masses,
+# `rand(normalize(μ))` applies this reweighting.
+
 v = rand(hierarchical)
 
 #-
@@ -231,9 +238,11 @@ logdensityof(hierarchical, v)
 
 # ## Transport
 #
-# `transport_to(ν, μ)` returns a function `f` that transports `μ` to `ν`: if
-# `x` is distributed according to `μ`, then `f(x)` is distributed according
-# to `ν`.
+# For probability measures `μ` and `ν` that admit a transport,
+# `f = transport_to(ν, μ)` maps a variate `x` with law `μ` to a variate
+# `f(x)` with law `ν`. Multiplying either measure by a positive finite
+# constant preserves the map. For a bind, the transport normalizes each
+# component as in ancestral sampling.
 
 f = transport_to(StdNormal(), Exponential(2.0))
 z = f(1.0)
@@ -244,16 +253,16 @@ using InverseFunctions, ChangesOfVariables
 
 inverse(f)(z)
 
-# They also provide the logarithm of the absolute value of their Jacobian
-# determinant, which is the log-density of `μ` at `x` minus the log-density
-# of `ν` at `f(x)`:
+# The logarithm of the absolute Jacobian determinant is the log-density
+# of the normalized source law at `x` minus the log-density of the
+# normalized target law at `f(x)`.
 
 y, ladj = with_logabsdet_jacobian(f, 1.0)
 ladj ≈ logpdf(Exponential(2.0), 1.0) - logdensityof(StdNormal(), z)
 
-# Transports also work between measures with differently structured
-# variates, if both have the same number of degrees of freedom (`getdof`),
-# the number of real numbers that determine a variate. Algorithms that
+# A transport can connect measures with differently structured variates.
+# They must have the same number of degrees of freedom (`getdof`), the
+# number of real numbers that determine a variate. Algorithms that
 # operate on unconstrained vectors, like many samplers and optimizers, can
 # use a transport from a standard normal measure to explore a structured
 # and bounded parameter space:

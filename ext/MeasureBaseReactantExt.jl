@@ -23,7 +23,7 @@ MeasureBase.insupportof(μ::MeasureBase.Lebesgue{<:Interval}, x::TracedRNumber{<
     _in_interval(μ.support, x)
 MeasureBase.insupportof(μ::MeasureBase.Lebesgue{<:Interval{L,R,<:TracedRNumber{<:Real}}}, x::Real) where {L,R} =
     _in_interval(μ.support, x)
-MeasureBase.checked_arg(::MeasureBase.StdMeasure, x::Reactant.RNumber{<:Real}) = x
+MeasureBase._is_real_variate_type(::Type{<:Reactant.RNumber{<:Real}}) = true
 MeasureBase._draw_numbertype(::Type{TracedRNumber{T}}) where {T} = T
 MeasureBase._convert_draw_array(::Type{TracedRNumber{T}}, X::AbstractArray{<:Any,N}) where {T,N} =
     Reactant.TracedUtils.promote_to(Reactant.TracedRArray{T,N}, X)

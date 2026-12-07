@@ -12,11 +12,13 @@ const _Families = Union{Normal,Uniform,Exponential,Logistic,Cauchy,Laplace,LogNo
 # Densities relative to the base measures (Lebesgue resp. counting
 # measure), support checks are separate masks. The density formulas must
 # not throw outside of the support, where their results are masked:
-@inline MeasureBase.logdensity_def(m::AsMeasure{<:_Families}, x) = _family_logd(m.obj, x)
-@inline MeasureBase.unsafe_logdensityof(m::AsMeasure{<:_Families}, x) = _family_logd(m.obj, x)
-@inline MeasureBase.insupportof(m::AsMeasure{<:_Families}, x) = _family_insupport(m.obj, x) & _finite_variate(m.obj, x)
+@inline MeasureBase.checked_arg(::AsMeasure{<:_Families}, x) = MeasureBase._checked_real_variate(x)
+@inline MeasureBase.logdensity_def(m::AsMeasure{<:_Families}, x) = _family_logd(m.obj, MeasureBase.checked_arg(m, x))
+@inline MeasureBase.unsafe_logdensityof(m::AsMeasure{<:_Families}, x) = MeasureBase.logdensity_def(m, x)
+@inline MeasureBase.insupportof(m::AsMeasure{<:_Families}, x) =
+    MeasureBase._is_real_variate_type(typeof(x)) && (_family_insupport(m.obj, x) & _finite_variate(m.obj, x))
 @inline MeasureBase.logdensityof_impl(m::AsMeasure{<:_Families}, x) =
-    MeasureBase._checksupport(MeasureBase.insupportof(m, x), _family_logd(m.obj, x))
+    MeasureBase._checksupport(MeasureBase.insupportof(m, x), MeasureBase.logdensity_def(m, x))
 
 # Zero by value: dual numbers compare lexicographically with their
 # partials, but not across the smallest normal float (subnormals count as
@@ -121,7 +123,7 @@ end
 # Constants stay irrational, so that they take the precision of the variates
 # and parameters:
 @inline function _normal_logd(μ, σ, x)
-    z = (x - μ) / σ
+    z = (MeasureBase._checked_real_variate(x) - μ) / σ
     -(z * z + log2π) / 2 - log(σ)
 end
 @inline _family_logd(d::Normal, x) = _normal_logd(d.μ, d.σ, x)

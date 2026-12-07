@@ -2,11 +2,10 @@
 
 ## Running the tests
 
-To run the test suite, use
+To run the test suite from the root directory of the package, use
 
-```julia
-julia> using Pkg
-julia> pkg"test MeasureBase"
+```shell
+julia --project=. -e 'using Pkg; Pkg.test()'
 ```
 
 The Reactant tests run if Reactant is part of the test environment. CI adds it to `test/Project.toml` with the script `.github/enable-reactant-tests.jl` on the platforms that Reactant supports. To run these tests locally, run that script before the tests, and don't commit the change it makes.

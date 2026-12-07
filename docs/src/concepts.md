@@ -170,7 +170,8 @@ evaluated measure by measure, each with its own batched kernel.
   tuple arity) throw an `ArgumentError` at the entry points, raised by
   [`MeasureBase.checked_arg`](@ref) and, for densities, by comparing flat
   batches with [`MeasureBase.mspace_flatsize`](@ref) where it is known.
-  Standard measures require real scalar elements in points and batches.
+  Standard measures and wrapped real distribution families require real
+  scalar elements in points and batches.
   A correctly shaped point can still lie outside the domain of a
   pushforward's inverse. Inside an enclosing stream, a [`mbind`](@ref)
   conditional kernel must accept primary values outside their support

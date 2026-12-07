@@ -244,7 +244,11 @@ for (bhead, phead) in ((:batched_logdensityof_impl, :logdensityof_impl), (:batch
     @eval function MeasureBase.$bhead(m::DistributionMeasure{<:ArrayLikeVariate{N}}, X::AbstractArray) where {N}
         _masked_batch_logpdf(m, X, Val(N))
     end
-    @eval function MeasureBase.$bhead(m::DistributionMeasure{<:ArrayLikeVariate{0}}, X::AbstractArray)
+    @eval function MeasureBase.$bhead(m::DistributionMeasure{<:ArrayLikeVariate{0}}, X::AbstractArray{T}) where {T}
+        # Check a known element type before launching a kernel, including for empty batches.
+        if m.obj isa _Families && isconcretetype(T)
+            MeasureBase._check_real_variate_type(T)
+        end
         MeasureBase._scalar_kernel_broadcast(MeasureBase.$phead, m, X)
     end
 end

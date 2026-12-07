@@ -5,8 +5,8 @@ This package contains core definitions for (probability and non-probability) mea
 MeasureBase provides primitive and standard measures, measure combinators
 (powers, products, pushforwards, binds, superpositions and more),
 log-densities, transports between measures and random variate generation.
-Everything works for single variates and for batches of variates, on the
-CPU, on GPUs and under Reactant.
+The interface handles single variates and batches. On GPUs and under
+Reactant, supported operations vary by measure (see [Backend support](@ref)).
 
 A probability distribution is a measure with a total mass of one.
 Statistical computations often involve measures without that property:

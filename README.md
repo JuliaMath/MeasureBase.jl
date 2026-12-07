@@ -9,7 +9,7 @@
 
 This package contains core definitions for (probability and non-probability) measures.
 
-MeasureBase.jl provides primitive and standard measures, measure combinators (powers, products, pushforwards, binds, superpositions and more), log-densities, transports between measures and random variate generation. Everything works for single variates and for batches of variates, on the CPU, on GPUs and under Reactant.
+MeasureBase.jl provides primitive and standard measures, measure combinators (powers, products, pushforwards, binds, superpositions and more), log-densities, transports between measures and random variate generation. The interface handles single variates and batches. On GPUs and under Reactant, supported operations vary by measure (see [Backend support](docs/src/concepts.md#backend-support)).
 
 
 ## Installation

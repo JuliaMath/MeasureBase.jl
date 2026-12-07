@@ -22,8 +22,16 @@ StdMeasure(::typeof(randn)) = StdNormal()
 # Standard measures have real scalar variates, checking them directly keeps
 # the recursion over base measures (and its boxed arguments) out of the
 # kernels:
-@inline checked_arg(::StdMeasure, x::Real) = x
-@noinline checked_arg(μ::StdMeasure, x) = throw(ArgumentError("$(nameof(typeof(μ))) requires a real scalar variate, got $(typeof(x))"))
+@inline _is_real_variate_type(T::Type) = T <: Real
+@inline function _check_real_variate_type(T::Type)
+    _is_real_variate_type(T) || throw(ArgumentError("Expected a real scalar variate, got $T"))
+    return nothing
+end
+@inline function _checked_real_variate(x)
+    _check_real_variate_type(typeof(x))
+    return x
+end
+@inline checked_arg(::StdMeasure, x) = _checked_real_variate(x)
 
 @inline massof(::StdMeasure) = static(1.0)
 
