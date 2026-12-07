@@ -53,6 +53,7 @@ logdensity_def(::Dirac, x::Number) = zero(float(typeof(x)))
 logdensity_def(::Dirac, x) = zero(_logd_numtype(x))
 
 @inline rand_impl(::GenContext, μ::Dirac) = μ.x
+@inline rand_impl(s::_TypedDraw, μ::Dirac) = rand(s.rng, μ)
 @inline function rand_impl(ctx::GenContext, μ::Dirac{<:Union{AbstractArray,Tuple,NamedTuple}})
     unit = get_compute_unit(ctx)
     _on_host(ctx) && (isbits(μ.x) || get_compute_unit(μ.x) == unit) && return μ.x

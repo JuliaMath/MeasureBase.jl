@@ -6,11 +6,11 @@ end
 export testvalue
 
 """
-    testvalue([T::Type{<:AbstractFloat},] μ)
+    testvalue([T::Type,] μ)
 
 A deterministic variate in the support of `μ`, used for type and size
-inference. Floating-point variates have the precision `T`, `Float64` by
-default.
+inference. A floating-point `T` selects the precision, `Float64` by
+default. A measure may also support other sampling representations.
 
 Test values may be lazy arrays (e.g. `Fill`s for powers), so functions
 given to [`pushfwd`](@ref) should accept any `AbstractArray`.
@@ -56,19 +56,23 @@ export basemeasure_depth
     basemeasure_depth(μ)
 
 The number of times that `basemeasure` is applied to `μ` to reach its root
-measure ([`rootmeasure`](@ref)), as a static integer.
+measure ([`rootmeasure`](@ref)), as a static integer. The default stops
+when the next base has the same type and compares equal under `isequal`.
+If the next base has the same type and a different value, define the
+depth explicitly, e.g. `basemeasure_depth(m::MyChain) = MeasureBase.static(m.depth)`.
 """
 function basemeasure_depth end
 
 @inline function basemeasure_depth(μ::M) where {M}
-    b_0 = μ
-    Base.Cartesian.@nexprs 10 i -> begin  # 10 is just some "big enough" number
-        b_{i} = basemeasure(b_{i - 1})
-        if b_{i} isa typeof(b_{i - 1})
-            return static(i - 1)
-        end
-    end
-    return static(10)
+    b = basemeasure(μ)
+    b === μ && return static(0)
+    return b isa M ? _same_type_base_depth(μ, b) : static(1) + basemeasure_depth(b)
+end
+@inline function _same_type_base_depth(μ, b)
+    isequal(μ, b) || throw(ArgumentError(
+        "Define basemeasure_depth for a measure whose base has the same type and a different value.",
+    ))
+    return static(0)
 end
 
 """
@@ -77,21 +81,13 @@ end
 Construct the longest `Tuple` starting with `m` having each term as the base
 measure of the previous term, and with no repeated entries.
 """
-@inline function basemeasure_sequence(μ::M) where {M}
-    b_1 = μ
-    done = false
-    Base.Cartesian.@nexprs 10 i -> begin  # 10 is just some "big enough" number
-        b_{i + 1} = if done
-            nothing
-        else
-            basemeasure(b_{i})
-        end
-        if b_{i + 1} isa typeof(b_{i})
-            done = true
-            b_{i + 1} = nothing
-        end
+@inline basemeasure_sequence(μ) = _basemeasure_sequence(μ, basemeasure_depth(μ))
+@generated function _basemeasure_sequence(μ, ::StaticInteger{N}) where {N}
+    quote
+        b_1 = μ
+        Base.Cartesian.@nexprs $N i -> b_{i + 1} = basemeasure(b_i)
+        return Base.Cartesian.@ntuple $(N + 1) b
     end
-    return filter(!isnothing, Base.Cartesian.@ntuple 10 b)
 end
 
 rmap(f, x) = f(x)

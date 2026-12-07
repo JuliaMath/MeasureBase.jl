@@ -172,11 +172,10 @@ Compute the log-density of the measure m at the point `x`, relative to
 Compute the log-density of `m1` relative to `m2` at the point `x`, assuming
 `insupportof(m1, x)` and `insupportof(m2, x)`.
 
-The generic implementation descends the base measure chains of both
-measures in lockstep, so it terminates at the first pair of base measures
-for which a specialized relative density is available (in particular at
-pairs of identical primitive measures) and any shared chain suffix cancels
-symbolically. To provide specialized relative densities for pairs of
+The generic implementation searches pairs from the two base measure
+chains in order of increasing total number of base-measure steps.
+It evaluates the densities along the prefixes leading to the first
+specialized pair. To provide specialized relative densities for pairs of
 measure types, add methods to [`MeasureBase.logdensity_rel_def`](@ref),
 not to `logdensity_def` itself.
 """

@@ -19,7 +19,7 @@ export StdLogistic
 @inline transport_def(::StdLogistic, μ::StdUniform, p) = _nan_outside(μ, p, logit(_unit_interior(p)))
 
 # From uniform draws, exact zeros replaced (see `_nonzero_draw`):
-@inline rand_impl(ctx::GenContext, ::StdLogistic) = stdconvert(StdLogistic, StdUniform, _nonzero_draw(rand(ctx)))
+@inline rand_impl(ctx::_DrawSource, ::StdLogistic) = stdconvert(StdLogistic, StdUniform, _nonzero_draw(_standard_draw(rand, ctx)))
 @inline function batched_rand_impl(ctx::GenContext, ::StdLogistic, sz::SizeLike)
     stdconvert(StdLogistic, StdUniform, _nonzero_draws(_rand_bulk(ctx, sz)))
 end

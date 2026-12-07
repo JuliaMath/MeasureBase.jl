@@ -114,6 +114,11 @@ struct NoRandMeasure <: AbstractMeasure end
     end
 
     @testset "powers and value-dependent sizes" begin
+        ragged = mbind(a -> StdNormal()^(a ? 1 : 2), Counting(Set((false, true))), vcat)
+        Y = batched_rand_impl(ctx(), ragged, (16,))
+        @test sort(unique(length.(Y))) == [2, 3]
+        @test Y == rand(ctx(), ragged^16)
+
         f_β(a) = StdNormal()^length(a)
         μb = mbind(f_β, StdUniform()^1, vcat)
         x = rand(stblrng(), μb^3)
@@ -198,6 +203,12 @@ struct NoRandMeasure <: AbstractMeasure end
         @test rand(Dirac(x)) == point
         B = flatview(rand(dctx, spike^8))
         @test B isa JLArray{Float64,2} && Array(B) == repeat(point, 1, 8)
+
+        chars = rand(dctx, Dirac('a')^3)
+        @test chars isa JLArray && Array(chars) == fill('a', 3)
+        @test_throws ErrorException rand(dctx, Dirac(:(a + b))^2)
+        ragged = rand(dctx, (Dirac(Float32[1]) + Dirac(Float32[2, 3]))^16)
+        @test ragged isa Vector{<:JLArray} && all(v -> Array(v) in ([1], [2, 3]), ragged)
 
         restricted = adapt(JLArray, restrict(==(point), spike))
         @test restricted.base.x isa JLArray && restricted.predicate.x isa JLArray

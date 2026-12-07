@@ -53,7 +53,7 @@ normalize(μ::NormalizedMeasure) = μ
 _transport_base(ν::NormalizedMeasure, x) = _normalized_sampling_base(ν.base)
 _normalized_sampling_base(μ) = μ
 _normalized_sampling_base(μ::WeightedMeasure) = normalize(μ.base)
-rand_impl(ctx::GenContext, ν::NormalizedMeasure) = rand_impl(ctx, _normalized_sampling_base(ν.base))
+rand_impl(ctx::_DrawSource, ν::NormalizedMeasure) = _draw_component(ctx, _normalized_sampling_base(ν.base))
 batched_rand_impl(ctx::GenContext, ν::NormalizedMeasure, sz::SizeLike) =
     batched_rand_impl(ctx, _normalized_sampling_base(ν.base), sz)
 

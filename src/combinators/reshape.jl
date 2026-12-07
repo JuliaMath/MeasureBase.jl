@@ -39,7 +39,7 @@ end
 InverseFunctions.inverse(f::Reshape{M,N}) where {M,N} = Reshape{N,M}(f.input_size, f.output_size)
 
 function ChangesOfVariables.with_logabsdet_jacobian(f::Reshape, x::AbstractArray)
-    return f(x), zero(real_numtype(typeof(x)))
+    return f(x), zero(_logd_realtype(typeof(x)))
 end
 
 

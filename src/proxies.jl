@@ -24,7 +24,6 @@ macro useproxy(M)
         @inline $MeasureBase.unsafe_logdensityof(μ::$M, x) = unsafe_logdensityof(proxy(μ), x)
 
         @inline $MeasureBase.basemeasure(μ::$M) = basemeasure(proxy(μ))
-        @inline $MeasureBase.basemeasure_depth(μ::$M) = basemeasure_depth(proxy(μ))
         @inline $MeasureBase.rootmeasure(μ::$M) = rootmeasure(proxy(μ))
 
         @inline $MeasureBase.insupportof(μ::$M) = insupportof(proxy(μ))

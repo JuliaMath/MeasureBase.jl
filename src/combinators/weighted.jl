@@ -40,7 +40,7 @@ end
     _lazy_add(_logweight_for(_logweight(d), X), _zero_logd_batch(X, _stream_ndims(basemeasure(d))))
 end
 
-@inline rand_impl(ctx::GenContext, μ::AbstractWeightedMeasure) = rand_impl(ctx, basemeasure(μ))
+@inline rand_impl(ctx::_DrawSource, μ::AbstractWeightedMeasure) = _draw_component(ctx, basemeasure(μ))
 @inline batched_rand_impl(ctx::GenContext, μ::AbstractWeightedMeasure, sz::SizeLike) =
     batched_rand_impl(ctx, basemeasure(μ), sz)
 
@@ -71,6 +71,7 @@ massof(w::WeightedMeasure) = exp(w.logweight) * massof(w.base)
 localmeasure(μ::WeightedMeasure, x) = WeightedMeasure(μ.logweight, localmeasure(μ.base, x))
 
 basemeasure(μ::AbstractWeightedMeasure) = μ.base
+@inline basemeasure_depth(μ::WeightedMeasure) = static(1) + basemeasure_depth(μ.base)
 
 function Pretty.tile(d::WeightedMeasure)
     weight = round(dynamic(exp(d.logweight)), sigdigits = 4)

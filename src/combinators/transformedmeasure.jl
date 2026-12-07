@@ -19,7 +19,7 @@ Indicates that when applying a pushforward to a measure, its
 should be kept just "reshaped" to the new measurable space if necessary.
 
 Density calculations for pushforward measures constructed with
-`AdaptRootMeasure()` will take take the volume element of variate
+`AdaptRootMeasure()` take the volume element of the variate
 transform (typically via the log-abs-det-Jacobian of the transform) into
 account.
 
@@ -33,7 +33,11 @@ distributions, whose root measure is a coordinate measure on a chart (see
 component by component, other measures with roots that have atomic as well
 as continuous parts (products of discrete and continuous measures) push their whole root measure forward. Pushforwards by
 transports ([`transport_to`](@ref)) adapt a measure with the source root
-to the target root. Other roots are pushed forward.
+to the target root. Custom roots are pushed forward. An explicit
+[`MeasureBase.OpaqueRoot`](@ref) requires [`PushfwdRootMeasure()`](@ref).
+If a custom root declares a density relative to Euclidean volume,
+[`logdensity_rel`](@ref) transforms that density with the Jacobian.
+When the root is known only locally, the choice is made at the preimage.
 """
 struct AdaptRootMeasure <: PushFwdStyle end
 export AdaptRootMeasure
@@ -56,6 +60,10 @@ export PushfwdRootMeasure
 
 # Backward compatibility with user code, do not use in MeasureBase itself:
 const NoVolCorr = PushfwdRootMeasure
+
+# Resolve the requested adaptation when the origin's reference measure
+# becomes known at the preimage.
+struct _LocalRootMeasure <: PushFwdStyle end
 
 abstract type AbstractTransformedMeasure <: AbstractMeasure end
 
@@ -227,6 +235,7 @@ const _NonBijectivePusfwdMeasure{M,S<:PushFwdStyle} = Union{
     PushforwardMeasure{<:NoInverse,<:Any,M,S},
     PushforwardMeasure{<:NoInverse,<:NoInverse,M,S},
 }
+const _LocalPushforward = PushforwardMeasure{<:Any,<:Any,<:Any,_LocalRootMeasure}
 
 gettransform(ν::PushforwardMeasure) = ν.f
 parent(ν::PushforwardMeasure) = ν.origin
@@ -243,26 +252,43 @@ function _combine_logd_with_ladj(logd_orig::Number, ladj::Number)
     ifelse(zero_wins, oftype(logd_result, -Inf), logd_result)
 end
 
-function logdensityof_impl(
-    @nospecialize(μ::_NonBijectivePusfwdMeasure{M,<:PushfwdRootMeasure}),
-    @nospecialize(v::Any)
-) where {M}
-    throw(
-        ArgumentError(
-            "Can't calculate densities for non-bijective pushforward measure $(nameof(M))",
-        ),
-    )
+for S in (PushfwdRootMeasure, AdaptRootMeasure, _LocalRootMeasure)
+    @eval @noinline function logdensityof_impl(
+        @nospecialize(μ::_NonBijectivePusfwdMeasure{M,$S}), @nospecialize(v)
+    ) where {M}
+        throw(ArgumentError("Can't calculate densities for non-bijective pushforward measure $(nameof(M))"))
+    end
 end
 
-function logdensityof_impl(
-    @nospecialize(μ::_NonBijectivePusfwdMeasure{M,<:AdaptRootMeasure}),
-    @nospecialize(v::Any)
-) where {M}
-    throw(
-        ArgumentError(
-            "Can't calculate densities for non-bijective pushforward measure $(nameof(M))",
-        ),
-    )
+@inline function localmeasure(ν::PushforwardMeasure, y)
+    _local_pushfwd(ν, localmeasure(ν.origin, _pushfwd_preimage(ν, y)), ν.style)
+end
+@inline localmeasure(ν::_NonBijectivePusfwdMeasure, y) = ν
+
+# A transport carries its unweighted source to its unweighted target.
+# Their local references determine whether its volume element applies.
+@inline function localmeasure(ν::PushforwardMeasure{<:TransportFunction,<:TransportFunction,M,S}, y) where {M,S<:Union{AdaptRootMeasure,_LocalRootMeasure}}
+    source, target = transport_source(ν.f), transport_target(ν.f)
+    S === AdaptRootMeasure && !(_pushfwd_root(target) isa _LocalRootMeasure) && return ν
+    x = _pushfwd_preimage(ν, y)
+    if S === _LocalRootMeasure
+        m, s = localmeasure(ν.origin, x), localmeasure(source, x)
+        if !_has_basemeasure(typeof(m)) || !_has_basemeasure(typeof(s)) || !_equal_roots(rootmeasure(m), rootmeasure(s))
+            return _pushfwd_impl(ν.f, m, PushfwdRootMeasure(), ν.varsize)
+        end
+    end
+    logweight = unsafe_logdensity_rel(ν.origin, _unweighted(source), x)
+    return weightedmeasure(logweight, localmeasure(_unweighted(target), y))
+end
+
+@inline function _local_pushfwd(ν, origin, style)
+    origin === ν.origin && return ν
+    _pushfwd_impl(ν.f, origin, style, ν.varsize)
+end
+@inline function _local_pushfwd(ν, origin, ::_LocalRootMeasure)
+    # A stream-only origin can evaluate a density without exposing a root.
+    style = origin === ν.origin ? PushfwdRootMeasure() : AdaptRootMeasure()
+    _pushfwd_impl(ν.f, origin, style, ν.varsize)
 end
 
 # Pushforwards that adapt the root measure have the root measure of their
@@ -282,13 +308,15 @@ for (head, func) in [(:logdensityof_impl, :logdensityof), (:logdensity_def, :log
     end
 end
 
-@inline _pushfwd_preimage(ν, y) = _pushfwd_preimage(ν, y, unwrap(ν.finv)(y))
+@inline _pushfwd_preimage(ν, y) = _pushfwd_preimage(ν, y, _apply_to_variate(unwrap(ν.finv), y))
 @inline _pushfwd_preimage(ν, y, x) = x
 @inline function _pushfwd_preimage(ν, y, x::AbstractFloat)
-    _has_basemeasure(typeof(ν.origin)) || return x
-    return _lattice_preimage(rootmeasure(ν.origin), unwrap(ν.f), y, x)
+    origin = localmeasure(ν.origin, x)
+    _has_basemeasure(typeof(origin)) || return x
+    return _lattice_preimage(rootmeasure(origin), unwrap(ν.f), y, x)
 end
 @inline _lattice_preimage(root, f, y, x) = x
+@inline _lattice_preimage(root::Dirac, f, y, x) = f(root.x) == y ? root.x : oftype(x, NaN)
 const _IntegerCounting = Counting{<:Union{IntegerValues,BoundedInts,AbstractRange{<:Integer},AbstractSet{<:Integer},AbstractVector{<:Integer}}}
 @inline function _lattice_preimage(root::_IntegerCounting, f, y, x)
     k = round(x)
@@ -332,29 +360,60 @@ end
 @inline _lazy_combine_ladj(ℓ::Number, ladj::Number) = _combine_logd_with_ladj(ℓ, ladj)
 @inline _lazy_combine_ladj(ℓ, ladj) = Broadcast.instantiate(Broadcast.broadcasted(_combine_logd_with_ladj, ℓ, ladj))
 
-# Checking the support via the origin would require a potentially costly
-# transformation of x. Measures with atomic roots push their root forward,
-# their atoms are the images of the atoms of the origin, so their support
-# is checked via the inverse:
+# Pushed references carry the support of the origin to its image:
 insupportof(m::PushforwardMeasure, x) = NoFastInsupport{typeof(m)}()
 @inline function insupportof(ν::PushforwardMeasure{F,I,M,PushfwdRootMeasure}, y) where {F,I,M}
-    _pushfwd_insupport(_root_kind(rootmeasure(ν.origin)), ν, y)
+    _pushfwd_insupport(ν, y, _pushfwd_root(ν.origin))
 end
-@inline _pushfwd_insupport(::_AtomicRoot, ν::PushforwardMeasure, y) = insupportof(ν.origin, _pushfwd_preimage(ν, y))
-@inline _pushfwd_insupport(::_AtomicRoot, ν::_NonBijectivePusfwdMeasure, y) = NoFastInsupport{typeof(ν)}()
-@inline _pushfwd_insupport(::Any, ν::PushforwardMeasure, y) = NoFastInsupport{typeof(ν)}()
+@inline insupportof(ν::_LocalPushforward, y) = insupportof(ν.origin, _pushfwd_preimage(ν, y))
+@inline insupportof(ν::_NonBijectivePusfwdMeasure{M,PushfwdRootMeasure}, y) where {M} = NoFastInsupport{typeof(ν)}()
+@inline insupportof(ν::_NonBijectivePusfwdMeasure{M,_LocalRootMeasure}, y) where {M} = NoFastInsupport{typeof(ν)}()
 
 # Pushed-forward root measures have the kind of the root they push forward
 # (see `_root_kind`): injective maps keep atomic roots atomic, continuous
-# roots gain the volume element of the inverse. Other pushed roots relate
-# only to equal ones:
+# roots gain the volume element of the inverse.
 const _PushedRoot = PushforwardMeasure{<:Any,<:Any,<:Any,PushfwdRootMeasure}
+@inline _same_type_base_depth(ν::_PushedRoot, b) = basemeasure_depth(ν.origin)
+@inline function logdensity_rel_def(μ::_PushedRoot, ν::_PushedRoot, y)
+    isequal(μ.f, ν.f) || return _NoLogdensityRel()
+    unsafe_logdensity_rel(μ.origin, ν.origin, _pushfwd_preimage(μ, y))
+end
 @inline _root_kind(ν::_PushedRoot) = _root_kind(ν.origin)
 @inline function _lebesgue_logd(ν::_PushedRoot, y)
     x, ladj = with_logabsdet_jacobian(unwrap(ν.finv), y)
     return _lebesgue_logd(ν.origin, x) + ladj
 end
 @inline _equal_roots(μ::_PushedRoot, ν::_PushedRoot) = isequal(μ.f, ν.f) && _equal_roots(μ.origin, ν.origin)
+
+# A publicly supplied density relative to Euclidean volume transforms
+# with the inverse Jacobian. Ask for the source ratio before the Jacobian:
+# a carried reference can be meaningful without any ambient volume element.
+@inline _root_rel(::_OtherRoot, ::_ContinuousRoot, p::_PushedRoot, ν, y) =
+    _pushed_euclidean_rel(p, ν, y, true)
+@inline _root_rel(::_ContinuousRoot, ::_OtherRoot, ν, p::_PushedRoot, y) =
+    _pushed_euclidean_rel(p, ν, y, false)
+
+@inline _real_coordinates(x) = _is_real_variate_type(typeof(x))
+@inline _real_coordinates(x::AbstractArray) = _is_real_variate_type(eltype(x))
+function _pushed_euclidean_rel(p, ν, y, forward)
+    x = _apply_to_variate(unwrap(p.finv), y)
+    _real_coordinates(x) && _real_coordinates(y) && length(x) == length(y) || _throw_no_root_rel(p, ν)
+    sy = mspace_flatsize(typeof(ν))
+    sy isa SizeLike && size_tuple(sy) != size(y) && _throw_no_root_rel(p, ν)
+    sx = mspace_flatsize(typeof(p.origin))
+    sx isa SizeLike && size_tuple(sx) != size(x) && _throw_no_root_rel(p, ν)
+    λ = powermeasure(Lebesgue(), sx isa SizeLike ? sx : size(x))
+    r = forward ? unsafe_logdensity_rel(p.origin, λ, x) : unsafe_logdensity_rel(λ, p.origin, x)
+    _has_euclidean_jacobian(p.f, x, y) || _throw_no_root_rel(p, ν)
+    _, ladj = with_logabsdet_jacobian(unwrap(p.finv), y)
+    t = _lebesgue_logd(ν, y)
+    return forward ? _combine_logd_with_ladj(r, ladj) - t : t - _combine_logd_with_ladj(-r, ladj)
+end
+@inline _has_euclidean_jacobian(f, x, y) = true
+@inline function _has_euclidean_jacobian(f::TransportFunction, x, y)
+    _pushfwd_root(localmeasure(transport_source(f), x)) isa False &&
+        _pushfwd_root(localmeasure(transport_target(f), y)) isa False
+end
 
 function testvalue(::Type{T}, ν::PushforwardMeasure) where {T}
     ν.f(testvalue(T, parent(ν)))
@@ -437,12 +496,13 @@ massof(m::PushforwardMeasure) = massof(m.origin)
 _normalized_sampling_base(ν::PushforwardMeasure) = PushforwardMeasure(ν.f, ν.finv, normalize(ν.origin), ν.style, ν.varsize)
 @inline _unweighted(ν::PushforwardMeasure) = PushforwardMeasure(ν.f, ν.finv, _unweighted(ν.origin), ν.style, ν.varsize)
 
-rand_impl(ctx::GenContext, ν::PushforwardMeasure) = _pushfwd_draw(ctx, ν.origin, _apply_to_variate(unwrap(ν.f), rand_impl(ctx, ν.origin)))
+rand_impl(ctx::_DrawSource, ν::PushforwardMeasure) = _pushfwd_draw(ctx, ν.origin, _apply_to_variate(unwrap(ν.f), _draw_component(ctx, ν.origin)))
 
 # Transformed draws have the precision of the context, transformed atoms
 # stay exact:
 @inline _pushfwd_draw(ctx::GenContext, ::Any, y) = convert_realtype(get_precision(ctx), y)
 @inline _pushfwd_draw(::GenContext, ::Dirac, y) = y
+@inline _pushfwd_draw(::_TypedDraw, ::Any, y) = y
 
 # Batches of pushforwards apply the function to the variates of a batch of
 # the origin:
@@ -530,9 +590,11 @@ function _composed_pushfwd(f, μ::PushforwardMeasure, style, varsize, ::True)
 end
 _composed_pushfwd(f, μ::PushforwardMeasure, style, varsize, ::False) = PushforwardMeasure(f, inverse(f), μ, style, varsize)
 
-# Transports change the root measure they adapt, so they don't compose:
+# Keep a transport's source and target references available for density
+# comparisons, even when it carries its root forward.
 @inline _root_preserving(::Any, ::PushFwdStyle) = static(true)
-@inline _root_preserving(::TransportFunction, ::AdaptRootMeasure) = static(false)
+@inline _root_preserving(::TransportFunction, ::Union{AdaptRootMeasure,PushfwdRootMeasure}) = static(false)
+@inline _root_preserving(::Any, ::_LocalRootMeasure) = static(false)
 
 # Simplifications for Dirac and WeightedMeasure origins are defined in
 # smart-constructors.jl.

@@ -249,8 +249,11 @@ inside kernels.
 
 `rand(ctx::GenContext, μ)` draws a variate with the random number
 generator, precision and compute unit of the generative context `ctx`
-(from HeterogeneousComputing), `rand(μ)`, `rand(rng, μ)` and `rand(T, μ)`
-are shorthands. Batches of variates are drawn as variates of powers,
+(from HeterogeneousComputing). Floating-point types in `rand(T, μ)` and
+`rand(rng, T, μ)` select the context precision. Other types can request a
+representation supplied by `rand(rng::AbstractRNG, ::Type{T}, μ::MyMeasure)`.
+Combinators pass this request to their component measures.
+Batches of variates are drawn as variates of powers,
 `rand(ctx, μ^n)`. By default, standard variates are drawn in bulk on the
 compute unit and transported to `μ`.
 
@@ -410,6 +413,17 @@ hook or a method for the pair of measures. Move pairwise specializations
 of `logdensity_def(μ, ν, x)` to `MeasureBase.logdensity_rel_def(μ, ν, x)`
 so descent can find them along the base chains.
 
+A custom root can define its log density relative to another reference
+through this same method. Products and powers sum the component log ratios.
+For example, if `logdensity_rel(r, λ, x) == h(x)`, then
+`logdensity_rel(r^2, λ^2, [a, b]) == h(a) + h(b)` on their common support.
+Distinct roots need a known relation before their densities can be compared.
+
+A measure whose base has the same concrete type and a different value
+declares how many steps reach its root. If `basemeasure` decreases a
+`depth` field by one at each step, the declaration is
+`MeasureBase.basemeasure_depth(m::MyChain) = MeasureBase.static(m.depth)`.
+
 All of these are declared `public` (see the [Extension API](@ref) page) and
 must be qualified with `MeasureBase.` when extended. Methods for new
 measure types keep the argument annotations of the generic methods, such
@@ -428,8 +442,8 @@ Measures come in two tiers:
   number of variates per stream in a batch of streams, from their batched
   kernels. Their fast degrees of freedom (`fast_dof`) let transports and
   draws split batches of standard variates up front.
-- **Value-dependent variate sizes.** Measures whose variate size depends on
-  the variate (like binds) implement the with-rest hooks
+- **Value-dependent stream sizes.** Measures that consume a variable-sized
+  part of a stream (like binds) implement the with-rest hooks
   [`MeasureBase.logdensityof_with_rest`](@ref),
   [`MeasureBase.batched_logdensityof_with_rest`](@ref),
   [`MeasureBase.transport_to_std_with_rest`](@ref),
@@ -439,14 +453,26 @@ Measures come in two tiers:
   forms for single streams and `sz == ()`), and declare
   `MeasureBase.fixed_stream_size(::Type{<:M}) = MeasureBase.static(false)`.
   Batches of such variates are evaluated variate by variate, see
-  [Streams](@ref) for the conventions. These measures have no base
-  measure. Their densities and point transports of whole streams follow
+  [Streams](@ref) for the conventions. These measures can omit
+  `basemeasure`. Their densities and point transports of whole streams follow
   from the with-rest hooks, their degrees of freedom are unknown
   (`MeasureBase.NoDOF`) and their arguments are checked by the hooks.
   They also need `insupportof` (returning a `MeasureBase.NoFastInsupport`
   if the density checks the support), `preferred_stdmeasure` (the
   standard measure of their transports), `rand_impl`, `massof`, and
   `mspace_ndims` for vector variates.
+
+Measures over trees and other structured values can implement the point
+density and sampling hooks directly. Arrays of these values are scored
+and drawn point by point. Point masses and counting measures accept such
+values directly. For example, `logdensities(Dirac('a'), ['a', 'b'])` gives
+`[0.0, -Inf]`. A constant log density uses `Float64` when the observation carries
+no numeric precision and respects an explicit `HeterogeneousComputing.real_numtype`
+for the observation type. A pair of tree measures can provide a direct
+[`MeasureBase.transport_def`](@ref) that also applies to batches of trees.
+The with-rest hooks are useful when a measure consumes part of a larger
+stream. A custom stream representation supplies its own split and returns
+a remainder supporting `isempty`.
 
 A scalar-variate leaf `M` with `logdensity_def`, `basemeasure` and
 `insupportof` has point densities. Batched densities, powers, products

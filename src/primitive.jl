@@ -19,7 +19,8 @@ basemeasure(μ::PrimitiveMeasure) = μ
 
 @inline basemeasure_depth(::PrimitiveMeasure) = static(0)
 
-@inline logdensityof_impl(::PrimitiveMeasure, x) = zero(_logd_numtype(x))
+insupportof(::PrimitiveMeasure, x) = true
+@inline logdensityof_impl(μ::PrimitiveMeasure, x) = _checksupport(insupportof(μ, x), zero(_logd_numtype(x)))
 
 logdensity_def(::PrimitiveMeasure, x) = zero(_logd_numtype(x))
 

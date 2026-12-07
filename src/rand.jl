@@ -4,8 +4,26 @@
 # on the compute unit, a single variate is a batch with zero batch
 # dimensions.
 
+# A non-floating type requests a sampling representation from the measure.
+# Only floating-point precision belongs in a GenContext.
+struct _TypedDraw{T,R<:AbstractRNG}
+    rng::R
+end
+const _DrawSource = Union{GenContext,_TypedDraw}
+
+@inline _draw_source(rng::R, ::Type{T}) where {R,T} = _TypedDraw{T,R}(rng)
+@inline _draw_source(rng, ::Type{T}) where {T<:AbstractFloat} = GenContext{T}(rng)
+@inline _draw_component(ctx::GenContext, μ) = rand_impl(ctx, μ)
+@inline _draw_component(s::_TypedDraw{T}, μ) where {T} = rand(s.rng, T, μ)
+
+@inline _standard_draw(f::F, ctx::GenContext) where {F} = f(ctx)
+@inline function _standard_draw(f::F, s::_TypedDraw{T}) where {F,T}
+    T <: Real && !(T <: Integer) || throw(ArgumentError("$T cannot represent draws of a continuous real standard measure"))
+    return f(s.rng, T)
+end
+
 """
-    rand([rng::AbstractRNG], [T::Type{<:AbstractFloat}], μ::AbstractMeasure)
+    rand([rng::AbstractRNG], [T::Type], μ::AbstractMeasure)
     rand(ctx::GenContext, μ::AbstractMeasure)
 
 Generate a random variate of `μ`.
@@ -25,19 +43,22 @@ see [`mbind`](@ref).
 Floating-point variates have the precision of the context, also through
 transformations. Point masses generate their atom exactly, and integer
 variates (e.g. of counting measures) stay integers.
+Other types `T` can select a measure-specific representation through
+`rand(rng::AbstractRNG, ::Type{T}, μ::MyMeasure)`. Combinators pass this
+request to their component measures.
 Superpositions use a common number type when it preserves the draws. Otherwise
 host draws retain their original values. Device draws require a common exact
 representation.
 
-Measure types should specialize [`MeasureBase.batched_rand_impl`](@ref)
-instead of `rand`.
+For sampling in a generative context, measure types specialize
+[`MeasureBase.batched_rand_impl`](@ref) or [`MeasureBase.rand_impl`](@ref).
 """
 Base.rand(ctx::GenContext, μ::AbstractMeasure) = rand_impl(ctx, μ)
 
 Base.rand(μ::AbstractMeasure) = rand(GenContext{Float64}(), μ)
 Base.rand(rng::AbstractRNG, μ::AbstractMeasure) = rand(GenContext{Float64}(rng), μ)
-Base.rand(::Type{T}, μ::AbstractMeasure) where {T<:AbstractFloat} = rand(GenContext{T}(), μ)
-Base.rand(rng::AbstractRNG, ::Type{T}, μ::AbstractMeasure) where {T<:AbstractFloat} = rand(GenContext{T}(rng), μ)
+Base.rand(T::Type, μ::AbstractMeasure) = rand(Random.default_rng(), T, μ)
+Base.rand(rng::AbstractRNG, T::Type, μ::AbstractMeasure) = rand_impl(_draw_source(rng, T), μ)
 
 # Batches of variates are variates of powers:
 Base.rand(μ::AbstractMeasure, dims::Dims) = _throw_rand_dims()
@@ -55,7 +76,8 @@ Generate a batch of random variates of `μ` of batch size `sz` in flat
 form, an array `(variate dims..., sz...)`, or a single variate for
 `sz == ()`. Batches of tuple and named tuple variates are tuples resp.
 named tuples of batches. Fully static batch sizes give static arrays on
-the CPU.
+the CPU. Draws without uniform flat storage, such as recursive trees or
+vectors of different lengths, form an array of variates on the host.
 
 This is the primary extension point for random variate generation. The
 default implementation draws a batch of variates of the preferred
@@ -83,7 +105,9 @@ function rand_impl end
 # The defaults call each other only for batches: single variates of
 # measures without a standard transport must come from a specialization of
 # either function.
-@inline rand_impl(ctx::GenContext, μ) = batched_rand_impl(ctx, μ, ())
+@inline rand_impl(ctx::_DrawSource, μ) = _default_single_draw(ctx, μ)
+@inline _default_single_draw(ctx::GenContext, μ) = batched_rand_impl(ctx, μ, ())
+@noinline _default_single_draw(s::_TypedDraw{T}, μ) where {T} = throw(MethodError(rand, (s.rng, T, μ)))
 @inline batched_rand_impl(ctx::GenContext, μ, sz::SizeLike) = _rand_default(ctx, μ, sz)
 
 @inline _rand_default(ctx::GenContext, μ, sz::SizeLike) = _rand_via_std(ctx, μ, sz, preferred_stdmeasure(μ))
@@ -128,22 +152,34 @@ end
 @inline _stack_variates(xs::AbstractArray, μ) = _stack_variates(xs)
 # Empty draws of measures without a sampler never call it, so nothing tells the variate type:
 @noinline _stack_variates(::AbstractArray{Union{}}, μ) = _throw_no_rand_impl(μ)
-@inline _stack_variates(xs::AbstractArray{<:Number}) = xs
-@inline _stack_variates(xs::AbstractArray{<:AbstractArray}) = stacked(map(_stack_variates, xs))
+@inline _stack_variates(xs::AbstractArray) = xs
+@inline _stack_variates(xs::AbstractArray{<:AbstractArray{<:Number}}) =
+    isempty(xs) || !_uniform_size(xs) ? xs : stacked(xs)
+function _stack_variates(xs::AbstractArray{<:AbstractArray})
+    isempty(xs) && return xs
+    parts = map(_stack_variates, xs)
+    if parts isa AbstractArray{<:AbstractArray}
+        sz = size(first(parts))
+        # A part that still contains nested arrays was itself ragged.
+        all(p -> !(eltype(p) <: AbstractArray) && size(p) == sz, parts) || return xs
+    end
+    return stacked(parts)
+end
 @inline _stack_variates(xs::AbstractArray{<:Union{Tuple,NamedTuple}}) = StructArrays.components(StructArray(xs))
 # Empty batches of array variates keep the variate dimensions:
 function _stack_variates(xs::AbstractArray{<:AbstractArray{T}}, μ) where {T<:Number}
     isempty(xs) ? similar(xs, T, (_empty_batch_flatsize(μ)..., size(xs)...)) : _stack_variates(xs)
 end
 
-# Numeric batches generated on the host, moved to the compute unit of the
-# context. Fills and device arrays stay as they are, and so do traced
-# numbers:
+# Leaf batches generated on the host move to the context's compute unit.
+# Fills, device arrays and traced numbers retain their representation.
 @inline _on_compute_unit(ctx::GenContext, X) = _on_host(ctx) ? X : _to_compute_unit(get_compute_unit(ctx), X)
 @inline _to_compute_unit(unit, X::Union{Tuple,NamedTuple}) = map(Base.Fix1(_to_compute_unit, unit), X)
 @inline _to_compute_unit(unit, X) = X
-function _to_compute_unit(unit, X::Array{T}) where {T<:Number}
-    isbitstype(T) || return X
+# Ragged variates keep the outer host collection of their device components.
+@inline _to_compute_unit(unit, X::Array{<:Union{AbstractArray,Tuple,NamedTuple}}) = X
+function _to_compute_unit(unit, X::Array{T}) where {T}
+    T <: Number && !isbitstype(T) && return X
     Y = allocate_array(unit, T, size(X))
     copyto!(Y, X)
     return Y
@@ -240,7 +276,7 @@ end
 @inline function _const_batch(ctx::GenContext, x, sz::SizeLike)
     _on_host(ctx) && _has_fill_batch(x) ? _fill_batch(x, sz) : _dense_const_batch(ctx, x, sz)
 end
-@inline _const_batch(::GenContext, x::Number, ::Tuple{}) = x
+@inline _const_batch(::GenContext, x, ::Tuple{}) = x
 
 @inline _has_fill_batch(::Union{Number,FillArrays.AbstractFill}) = true
 @inline _has_fill_batch(::Any) = false
@@ -250,8 +286,10 @@ end
     maybestatic_fill(FillArrays.getindex_value(x), (size(x)..., size_tuple(sz)...))
 end
 
-@inline _dense_const_batch(ctx::GenContext, x::Number, sz::SizeLike) = _const_bulk(ctx, x, sz)
-function _dense_const_batch(ctx::GenContext, x, sz::SizeLike)
+@inline _dense_const_batch(ctx::GenContext, x, sz::SizeLike) = _const_bulk(ctx, x, sz)
+@inline _dense_const_batch(ctx::GenContext, x::Union{Tuple,NamedTuple}, sz::SizeLike) =
+    map(xi -> _const_batch(ctx, xi, sz), x)
+function _dense_const_batch(ctx::GenContext, x::AbstractArray, sz::SizeLike)
     X = allocate_array(ctx, eltype(x), (size(x)..., asnonstatic(sz)...))
     X .= x
     return X

@@ -32,6 +32,15 @@ struct _RandImplOnly <: AbstractMeasure end
 MeasureBase.rand_impl(ctx::GenContext, ::_RandImplOnly) = 2 * rand(ctx)
 struct _NoSampler <: AbstractMeasure end
 
+# A tree law with an alternative symbolic representation of its two outcomes.
+struct _TreeDraw <: AbstractMeasure end
+MeasureBase.rand_impl(ctx::GenContext, ::_TreeDraw) = rand(get_rng(ctx), Bool) ? :(leaf()) : :(branch(leaf()))
+Base.rand(rng::AbstractRNG, ::Type{Symbol}, ::_TreeDraw) = rand(rng, Bool) ? :leaf : :branch
+function MeasureBase.logdensityof_with_rest(::_TreeDraw, x::Expr)
+    return x in (:(leaf()), :(branch(leaf()))) ? -log(2) : -Inf, x, ()
+end
+MeasureBase.transport_def(::Counting{Set{Symbol}}, ::_TreeDraw, x::Expr) = first(x.args)
+
 _positive_named_logdensity(x) = ifelse(first(x.b) > 0, log(2.0), -Inf)
 function MeasureBase.rand_impl(
     ctx::GenContext,
@@ -102,6 +111,31 @@ end
         @test rand(stblrng(), _BatchedRandOnly()) == batched_rand_impl(GenContext{Float64}(stblrng()), _BatchedRandOnly(), ())
         @test_throws ArgumentError rand(_NoSampler())
         @test_throws ArgumentError rand(_NoSampler()^2)
+    end
+
+    @testset "typed and structured draws" begin
+        μ = _TreeDraw()
+        @test rand(Symbol, μ) in (:leaf, :branch)
+        p = productmeasure((labels = weightedmeasure(0.5, μ)^3, pair = mbind(a -> Dirac(a), μ, tuple)))
+        rng = stblrng()
+        labels = [rand(rng, Symbol, μ) for _ in 1:3]
+        a = rand(rng, Symbol, μ)
+        @test rand(stblrng(), Symbol, p) == (labels = labels, pair = (a, a))
+        @test rand(stblrng(), Int, Dirac(:leaf)) === :leaf
+
+        T = ForwardDiff.Dual{:draw,Float32,1}
+        rng = stblrng()
+        @test rand(stblrng(), T, productmeasure((StdNormal(), StdUniform(), StdExponential()))) ===
+            (randn(rng, T), rand(rng, T), randexp(rng, T))
+        @test_throws ArgumentError rand(stblrng(), Int, StdUniform())
+
+        ctx() = GenContext{Float32}(stblrng())
+        trees = batched_rand_impl(ctx(), μ, (2, 3))
+        @test trees == rand(ctx(), μ^(2, 3))
+        @test logdensities(μ, trees) == fill(-log(2), 2, 3)
+        @test transports(transport_to(Counting(Set((:leaf, :branch))), μ), trees) == map(x -> first(x.args), trees)
+        atom = (tree = :(branch(leaf())), count = 2)
+        @test batched_rand_impl(ctx(), Dirac(atom), (2,)) == (tree = fill(atom.tree, 2), count = fill(2, 2))
     end
 
     @testset "precision of draws" begin

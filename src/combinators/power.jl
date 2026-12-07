@@ -94,6 +94,7 @@ paramsof(d::PowerMeasure) = paramsof(first(marginals(d)))
 @inline function basemeasure(d::PowerMeasure)
     basemeasure(d.parent)^d.axes
 end
+@inline _same_type_base_depth(μ::PowerMeasure, b) = basemeasure_depth(pwr_base(μ))
 
 # Root measures of pushforwards that change the number of power dimensions
 # of a power of a primitive measure are reshaped:
@@ -118,6 +119,39 @@ function _pwr_lebesgue_logd(::Any, μ::PowerMeasure, x)
 end
 @inline function _equal_roots(μ::PowerMeasure, ν::PowerMeasure)
     pwr_size(μ) == pwr_size(ν) && _equal_roots(pwr_base(μ), pwr_base(ν))
+end
+
+# The factors of equally shaped powers relate through their own base
+# measures. Flat numeric variates have the same factors as nested variates.
+@inline function logdensity_rel_def(μ::PowerMeasure, ν::PowerMeasure, x)
+    x isa AbstractArray && pwr_size(μ) == pwr_size(ν) || return _NoLogdensityRel()
+    a, b = pwr_base(μ), pwr_base(ν)
+    # Equal primitive roots have a constant ratio for the whole power.
+    if a isa PrimitiveMeasure && Base.issingletontype(typeof(a)) && a === b
+        return _NoLogdensityRel()
+    end
+    xs = _stream_variate(μ, x)
+    if isconcretetype(eltype(xs)) && !_has_logdensity_rel_def(typeof(a), typeof(b), eltype(xs))
+        # Use the batched base-density kernels where the factors have a stream
+        # rank. Otherwise, each entry of a power-shaped variate is one point.
+        if (_stream_ndims(a) isa StaticInteger && _stream_ndims(b) isa StaticInteger) ||
+                size(xs) != pwr_size(μ)
+            return _NoLogdensityRel()
+        end
+    end
+    _check_pwr_shape(μ, xs)
+    isempty(xs) && return zero(_logd_numtype(x))
+    return sum(y -> unsafe_logdensity_rel(a, b, y), xs)
+end
+
+# Localization of a power at nested variates can produce an array product.
+@inline function logdensity_rel_def(μ::PowerMeasure, ν::ProductMeasure{<:AbstractArray}, x)
+    pwr_size(μ) == size(marginals(ν)) || return _NoLogdensityRel()
+    logdensity_rel_def(ProductMeasure(marginals(μ)), ν, x)
+end
+@inline function logdensity_rel_def(μ::ProductMeasure{<:AbstractArray}, ν::PowerMeasure, x)
+    size(marginals(μ)) == pwr_size(ν) || return _NoLogdensityRel()
+    logdensity_rel_def(μ, ProductMeasure(marginals(ν)), x)
 end
 
 # The variates of powers of measures with fixed stream sizes but no

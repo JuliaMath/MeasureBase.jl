@@ -219,24 +219,29 @@ end
 # batches, branch-free (also traced), the others select a component by the
 # drawn threshold:
 rand_impl(ctx::GenContext, μ::SuperpositionMeasure) = _superpose_rand(ctx, μ, _stream_ndims(μ))
+rand_impl(s::_TypedDraw, μ::SuperpositionMeasure) = _sample_component_by_mass(s, μ)
 _superpose_rand(ctx::GenContext, μ::SuperpositionMeasure, k::StaticInteger) = _superpose_batched_rand(ctx, μ, (), k)
-function _superpose_rand(ctx::GenContext, μ::SuperpositionMeasure, ::NoMSpaceElementSize)
+_superpose_rand(ctx::GenContext, μ::SuperpositionMeasure, ::NoMSpaceElementSize) = _sample_component_by_mass(ctx, μ)
+function _sample_component_by_mass(ctx, μ)
     components = values(μ.components)
     masses, total = _component_masses(μ)
     return _draw_selected_component(ctx, components, masses, total)
 end
 
 function _draw_selected_component(ctx, components, masses, total)
-    threshold = rand(ctx) * total
+    threshold = _selection_uniform(ctx) * total
     csum = zero(threshold)
     for (mass, c) in zip(masses, components)
         csum += mass
         selected = threshold < csum
         selected isa Bool || throw(ArgumentError("A traced superposition draw requires a common variate shape"))
-        selected && return rand_impl(ctx, c)
+        selected && return _draw_component(ctx, c)
     end
-    return rand_impl(ctx, last(components))
+    return _draw_component(ctx, last(components))
 end
+
+@inline _selection_uniform(ctx::GenContext) = rand(ctx)
+@inline _selection_uniform(s::_TypedDraw) = rand(s.rng)
 
 # Batches of superpositions draw a batch from each component and select
 # by mass, branch-free. The draws are promoted to a common number type,

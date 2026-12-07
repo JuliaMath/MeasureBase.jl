@@ -49,6 +49,10 @@ MeasureBase.proxy(::ProxiedUnitInterval) = Lebesgue(0.0 .. 1.0)
 MeasureBase.@useproxy ProxiedUnitInterval
 
 @testset "Lebesgue measure on intervals and proxies" begin
+    @test basemeasure_depth(Lebesgue()) == 1
+    μ = weightedmeasure(0.5f0, Lebesgue())
+    @test last(MeasureBase.basemeasure_sequence(μ)) === MeasureBase.LebesgueBase()
+    @test logdensity_rel(mintegrate_exp(identity, μ), StdNormal(), 0f0) ≈ 0.5f0 - logdensityof(StdNormal(), 0f0)
     L = Lebesgue(0.0 .. 2.0)
     @test measure_insupport(L, 0.5) == true && measure_insupport(L, 2.5) == false
     @test measure_insupport(L)(0.5) == true && measure_insupport(L)(-0.5) == false

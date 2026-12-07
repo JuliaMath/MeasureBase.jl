@@ -149,8 +149,12 @@ function _implements_stream_hook(f, ::Type{T}, i::Int) where {T<:Tuple}
     @_adignore any(m -> !(Base.unwrap_unionall(m.sig).parameters[i + 1] in (Any, AbstractMeasure)), static_methods(f, T))
 end
 
-# Densities of measures without a base measure come from the stream protocol:
+# Some measures have a base only after the observation is known.
 function _ld_without_basemeasure(μ::MU, x::X) where {MU,X}
+    localized = localmeasure(μ, x)
+    if localized !== μ
+        return _checksupport(insupportof(μ, x), logdensityof(localized, x))
+    end
     _implements_stream_hook(logdensityof_with_rest, Tuple{MU,X}, 1) || throw(MethodError(basemeasure, (μ,)))
     _ld_whole_stream(μ, x)
 end
@@ -261,6 +265,7 @@ end
 @inline _all_flat(cs::Tuple) = any(c -> c isa NoFlatStorage, cs) ? NoFlatStorage() : cs
 @inline _named_flat(cs::Tuple, ::Val{names}) where {names} = NamedTuple{names}(cs)
 @inline _named_flat(cs::NoFlatStorage, ::Val) = cs
+@inline _component_storage(c) = NoFlatStorage()
 @inline _component_storage(c::StructArray{<:Union{Tuple,NamedTuple}}) = _flat_storage(c)
 @inline _component_storage(c::Union{Number,AbstractArray{<:Number}}) = c
 @inline _component_storage(c::Union{Tuple,NamedTuple}) = _components_storage(c)

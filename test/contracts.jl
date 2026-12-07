@@ -8,6 +8,37 @@ using StructArrays: StructArray
 import AffineMaps
 import Distributions
 
+# Each level contributes one to the log-density, down to a unit reference.
+struct _CountedBase{T} <: AbstractMeasure
+    depth::T
+end
+MeasureBase.basemeasure(m::_CountedBase) = _CountedBase(max(zero(m.depth), m.depth - one(m.depth)))
+MeasureBase.basemeasure_depth(m::_CountedBase{Int}) = MeasureBase.static(m.depth)
+MeasureBase.logdensity_def(m::_CountedBase, x) = oftype(x, m.depth > 0)
+MeasureBase.insupportof(::_CountedBase, x) = true
+
+@testset "deep and value-dependent bases" begin
+    μ = foldl((m, _) -> WeightedMeasure(1f0, m), 1:12; init = LebesgueBase())
+    @test basemeasure_depth(μ) == 12
+    @test rootmeasure(μ) === LebesgueBase()
+    @test MeasureBase.unsafe_logdensityof(μ, 0f0) === 12f0
+    @test logdensity_rel(μ, LebesgueBase(), 0f0) === 12f0
+
+    m = _CountedBase(12)
+    @test rootmeasure(m) === _CountedBase(0)
+    @test logdensityof(m, 0f0) === 12f0
+    @test logdensity_rel(m, _CountedBase(0), 0f0) === 12f0
+
+    m, r = _CountedBase(3), _CountedBase(0)
+    @test logdensity_rel(weightedmeasure(0.5f0, m), r, 0f0) === 3.5f0
+    @test logdensity_rel(m^2, r^2, Float32[0, 0]) === 6f0
+    @test rootmeasure(productmeasure((m, StdNormal()))) == productmeasure((r, LebesgueBase()))
+    @test rootmeasure(productmeasure([m, _CountedBase(1)])) == productmeasure([r, r])
+    undeclared = _CountedBase(Int8(3))
+    @test_throws r"Define basemeasure_depth.*same type and a different value" logdensityof(undeclared, 0f0)
+    @test_throws ArgumentError rootmeasure(productmeasure([undeclared]))
+end
+
 # A scalar-variate leaf with exactly the declarations the concepts page asks
 # for, the Laplace distribution with its standard transport:
 struct _MinimalLaplace <: AbstractMeasure end

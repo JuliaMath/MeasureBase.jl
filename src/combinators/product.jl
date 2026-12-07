@@ -43,7 +43,7 @@ Base.size(μ::AbstractProductMeasure) = size(marginals(μ))
 
 basemeasure(d::AbstractProductMeasure) = productmeasure(map(basemeasure, marginals(d)))
 
-rand_impl(ctx::GenContext, d::AbstractProductMeasure) = _rand_map(Base.Fix1(_marginal_rand, ctx), marginals(d))
+rand_impl(ctx::_DrawSource, d::AbstractProductMeasure) = _rand_map(Base.Fix1(_marginal_rand, ctx), marginals(d))
 
 # Draws are eager, a lazily mapped array of marginal draws would draw anew
 # on every access, and a mapped fill would repeat a single draw:
@@ -56,6 +56,8 @@ end
 
 @inline _marginal_rand(ctx::GenContext, m::AbstractMeasure) = rand_impl(ctx, m)
 @inline _marginal_rand(ctx::GenContext, d) = convert_realtype(get_precision(ctx), rand(get_rng(ctx), d))
+@inline _marginal_rand(s::_TypedDraw, m::AbstractMeasure) = _draw_component(s, m)
+@inline _marginal_rand(s::_TypedDraw, d) = rand(s.rng, d)
 
 for (head, func) in [(:logdensityof_impl, :logdensityof), (:logdensity_def, :logdensity_def)]
     @eval @inline function $head(d::AbstractProductMeasure, x)
@@ -93,6 +95,13 @@ products with [`productmeasure`](@ref).
 """
 struct ProductMeasure{M} <: AbstractProductMeasure
     marginals::M
+end
+
+# Each base step advances all the factors together.
+@inline function _same_type_base_depth(μ::ProductMeasure, b)
+    ms = marginals(μ)
+    isequal(ms, marginals(b)) && return static(0)
+    maximum(basemeasure_depth, ms; init = static(0))
 end
 
 proxy(μ::ProductMeasure{<:FillArrays.Fill}) =

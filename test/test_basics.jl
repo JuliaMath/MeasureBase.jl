@@ -262,9 +262,7 @@ end
 
     @test isnan(logdensity_rel(Dirac(0), Dirac(1), 2))
 
-    # The generic implementation descends the base measure chains of both
-    # measures in lockstep, type-stably and with symbolic cancellation of
-    # shared chain suffixes:
+    # Relative densities inferred through base measure chains:
     let μW = MeasureBase.weightedmeasure(0.7, MeasureBase.StdNormal())
         StdNormal, StdUniform, StdExponential =
             MeasureBase.StdNormal, MeasureBase.StdUniform, MeasureBase.StdExponential

@@ -353,7 +353,7 @@ function logdensityof_with_rest(μ::CombinedMeasure{typeof(merge)}, x::NamedTupl
 end
 
 
-rand_impl(ctx::GenContext, μ::CombinedMeasure) = _combine_variates(μ.f_c, rand_impl(ctx, μ.α), rand_impl(ctx, μ.β))
+rand_impl(ctx::_DrawSource, μ::CombinedMeasure) = _combine_variates(μ.f_c, _draw_component(ctx, μ.α), _draw_component(ctx, μ.β))
 
 # Variates of vcat-combined measures are flat streams, nested variates of
 # the components (e.g. of powers of measures with value-dependent sizes)

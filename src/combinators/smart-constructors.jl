@@ -188,17 +188,26 @@ Base.:|(::Union{Bool,StaticBool}, b::_NoAmbientVolume) = b
 Base.:&(a::_NoAmbientVolume, ::Any) = a
 Base.:&(::Union{Bool,StaticBool}, b::_NoAmbientVolume) = b
 @inline _pushfwd_root(::M) where {M<:OpaqueRoot} = _NoAmbientVolume{M}()
+Base.:|(a::_LocalRootMeasure, ::Union{Bool,StaticBool,_LocalRootMeasure}) = a
+Base.:|(::Union{Bool,StaticBool}, b::_LocalRootMeasure) = b
+Base.:|(::_LocalRootMeasure, b::_NoAmbientVolume) = b
 
+@inline _pushfwd_style(style::PushfwdRootMeasure, f, μ) = style
 @inline _pushfwd_style(style::PushFwdStyle, f, μ) = _style_for_root(style, _pushfwd_root(μ))
-@inline _pushfwd_style(style::PushfwdRootMeasure, ::TransportFunction, μ) = style
 @inline function _pushfwd_style(style::AdaptRootMeasure, f::TransportFunction, μ)
     source = transport_source(f)
     μ === source && return style
+    _pushfwd_root(μ) isa _LocalRootMeasure && return _LocalRootMeasure()
+    _pushfwd_root(source) isa _LocalRootMeasure && return _LocalRootMeasure()
     _equal_roots(rootmeasure(μ), rootmeasure(source)) ? style : PushfwdRootMeasure()
 end
 @inline _style_for_root(::AdaptRootMeasure, ::True) = PushfwdRootMeasure()
+@inline _style_for_root(::AdaptRootMeasure, localstyle::_LocalRootMeasure) = localstyle
 @inline _style_for_root(::AdaptRootMeasure, ::_NoAmbientVolume{M}) where {M} = _throw_no_ambient_volume(M)
 @inline _style_for_root(style::PushFwdStyle, ::Any) = style
+
+@inline _pushfwd_insupport(ν, y, ::Union{False,_NoAmbientVolume}) = NoFastInsupport{typeof(ν)}()
+@inline _pushfwd_insupport(ν, y, ::Any) = insupportof(ν.origin, _pushfwd_preimage(ν, y))
 
 @noinline function _throw_no_ambient_volume(::Type{M}) where {M}
     throw(ArgumentError("Pushforwards of measures with a root measure of type $(nameof(M)) (no chart of the variate space is known) can't adapt the root measure with the volume element of the map, push the root measure forward with `pushfwd(f, μ, PushfwdRootMeasure())`"))
@@ -208,13 +217,19 @@ end
 # the chain of base measures and structurally for combinators. Mixed roots
 # (products and superpositions with atomic or simplex parts) are pushed
 # forward as a whole, a volume element would apply to the atoms too:
-@inline _pushfwd_root(μ) = _pushfwd_root_of(basemeasure(μ), μ)
-@inline _pushfwd_root_of(::M, ::M) where {M} = static(false)
+@inline _pushfwd_root(μ::M) where {M} = _has_basemeasure(M) ? _pushfwd_root_of(basemeasure(μ), μ) : _LocalRootMeasure()
+@inline function _pushfwd_root_of(::M, μ::M) where {M}
+    root = rootmeasure(μ)
+    root isa M ? static(true) : _pushfwd_root(root)
+end
 @inline _pushfwd_root_of(β, ::Any) = _pushfwd_root(β)
+@inline _pushfwd_root(::LebesgueBase) = static(false)
 @inline _pushfwd_root(::Union{Counting,CountingBase,Dirac,_SimplexLebesgue}) = static(true)
 @inline _pushfwd_root(μ::PowerMeasure) = _pushfwd_root(μ.parent)
 @inline _pushfwd_root(μ::WeightedMeasure) = _pushfwd_root(μ.base)
 @inline _pushfwd_root(ν::PushforwardMeasure) = _pushfwd_root(ν.origin)
+@inline _pushfwd_root(ν::_PushedRoot) = static(true)
+@inline _pushfwd_root(ν::_LocalPushforward) = _LocalRootMeasure()
 # Pushforwards by transports have the root measure of the target:
 @inline _pushfwd_root(ν::PushforwardMeasure{<:TransportFunction,<:Any,<:Any,AdaptRootMeasure}) = _pushfwd_root(transport_target(ν.f))
 @inline _pushfwd_root(μ::AbstractProductMeasure) = _any_pushfwd_root(marginals(μ))

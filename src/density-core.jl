@@ -1,3 +1,5 @@
+using Tricks: static_method_count
+
 export logdensityof
 export logdensity_rel
 export logdensity_def
@@ -63,8 +65,41 @@ end
 
 # Log-density kernels return dynamic numbers, never static ones, so that
 # automatic differentiation and tracing see ordinary floating point values
-# throughout. Constant log-densities take the float type of the variate:
-@inline _logd_numtype(x) = float(real_numtype(typeof(x)))
+# throughout. Constant log-densities follow the precision of numeric variates.
+@inline _logd_numtype(x) = float(_logd_realtype(typeof(x)))
+
+# The structural defaults of real_numtype require a numeric type for every component.
+# If T and its representative select the same method, promote the components
+# here so an opaque label can contribute Bool. A declared trait takes priority.
+@inline _numtype_representative(::Type) = Any
+@inline _numtype_representative(::Type{<:AbstractArray}) = AbstractArray
+@inline _numtype_representative(::Type{<:NamedTuple{N,T}}) where {N,T} = NamedTuple{(),Tuple{}}
+
+@inline _logd_realtype(::Type{Union{}}) = Bool
+@inline _logd_realtype(T::Type{<:Real}) = _declared_logd_realtype(T)
+@inline function _logd_realtype(::Type{T}) where {T}
+    S = _numtype_representative(T)
+    if static_method_count(real_numtype, Tuple{Union{Type{T},Type{S}}}) == 1
+        return T isa Union ? _abstract_logd_realtype(T) : _structural_logd_realtype(T)
+    end
+    return _declared_logd_realtype(T)
+end
+@inline function _declared_logd_realtype(T)
+    R = real_numtype(T)
+    return isconcretetype(R) ? R : _abstract_logd_realtype(R)
+end
+@inline _abstract_logd_realtype(T::Type) =
+    T isa Union ? promote_type(_logd_realtype(T.a), _logd_realtype(T.b)) : Bool
+@inline _structural_logd_realtype(T::Type{<:AbstractArray}) = _logd_realtype(eltype(T))
+@inline _structural_logd_realtype(::Type{<:NamedTuple{N,T}}) where {N,T} = _logd_realtype(T)
+@inline _structural_logd_realtype(T::Type{<:NTuple{N,Any}}) where {N} =
+    tuple_type_mapreduce(_logd_realtype, promote_type, T)
+@inline _structural_logd_realtype(T) =
+    T isa DataType ? mapreduce(_logd_typeparameter, promote_type, Tuple(T.parameters); init = Bool) : Bool
+@inline function _logd_typeparameter(p)
+    T = Base.unwrapva(p)
+    return T isa Type ? _logd_realtype(T) : Bool
+end
 @inline _dynamic_logd(ℓ, x) = dynamic(ℓ)
 @inline _neg_inf_logd(x) = _logd_numtype(x)(-Inf)
 
@@ -114,6 +149,9 @@ size consume that size (see [`MeasureBase.mspace_flatsize`](@ref) and
 [`MeasureBase.some_mspace_elsize`](@ref)), measures with variates of
 value-dependent size implement the consumption themselves. Batches of
 streams are consumed by [`MeasureBase.batched_logdensityof_with_rest`](@ref).
+A measure may specialize this method for its own stream type and return a remainder
+supporting `isempty`. A tree-valued measure can also score trees directly
+with [`MeasureBase.logdensityof_impl`](@ref).
 """
 function logdensityof_with_rest end
 
@@ -183,20 +221,9 @@ See also `logdensityof`.
     return _unsafe_logdensityof_local(μ_local, x)
 end
 
-@inline function _unsafe_logdensityof_local(μ::M, x) where {M}
-    ℓ_0 = logdensity_def(μ, x)
-    b_0 = μ
-    Base.Cartesian.@nexprs 10 i -> begin  # 10 is just some "big enough" number
-        b_{i} = basemeasure(b_{i - 1})
-
-        # The below makes the evaluated code shorter, but screws up Zygote
-        # if b_{i} isa typeof(b_{i - 1})
-        #     return ℓ_{i - 1}
-        # end
-        ℓ_{i} = ℓ_{i - 1} + logdensity_def(b_{i}, x)
-    end
-    return ℓ_10
-end
+# Mapping the heterogeneous chain first keeps the score type inferable in device kernels.
+@inline _unsafe_logdensityof_local(μ, x) =
+    reduce(+, map(b -> logdensity_def(b, x), basemeasure_sequence(μ)))
 
 """
     logdensity_rel(m1, m2, x)
@@ -232,13 +259,15 @@ known to be in the support of both `m1` and `m2`.
 See also `logdensity_rel`.
 """
 @inline function unsafe_logdensity_rel(μ::AbstractMeasure, ν::AbstractMeasure, x)
+    # Localization can replace a public measure by its underlying reference.
+    r = _try_logdensity_rel(μ, ν, x)
+    r isa _NoLogdensityRel || return r
     μ_local = localmeasure(μ, x)
     ν_local = localmeasure(ν, x)
     return logdensity_def(μ_local, ν_local, x)
 end
 
-# Indicates that no specialized method is available to compute the
-# log-density between a given pair of measures:
+# No direct relative density applies to this pair of measures at the variate.
 struct _NoLogdensityRel end
 
 """
@@ -248,26 +277,26 @@ Specialization point for the log-density of `μ` relative to `ν` at `x`.
 
 Measure types may add methods for pairs of measure types whose relative
 density can be computed directly. The generic implementation of
-[`logdensity_def(μ, ν, x)`](@ref logdensity_def) descends the base measure
-chains of both measures in lockstep and uses the first specialized
-`logdensity_rel_def` method it encounters along the way.
+[`logdensity_def(μ, ν, x)`](@ref logdensity_def) uses the specialized
+pair reached by the fewest base-measure steps in total. Powers of the
+same shape sum their factors' relative log densities.
 
 Do not call `logdensity_rel_def` directly, call
 [`logdensity_rel`](@ref) (or `logdensity_def`) instead.
 """
-@inline logdensity_rel_def(μ, ν, x) = _NoLogdensityRel()
+function logdensity_rel_def end
 
-# Generic relative density: descend the base measure chains of both measures
-# in lockstep, after equalizing their depths. Since the members of a shared
-# chain suffix have the same depth-from-root on both sides, the descent
-# terminates at a specialized `logdensity_rel_def` method as soon as one
-# becomes applicable (in particular for pairs of identical primitive
-# measures), so any shared chain suffix cancels symbolically instead of
-# numerically. The descent is fully unrolled at compile time based on the
-# static base measure depths, only the base measures actually visited are
-# constructed, and whether a specialized method applies at a given level is
-# decided purely by dispatch (on the sentinel type `_NoLogdensityRel`).
+@inline _has_logdensity_rel_def(::Type{M}, ::Type{N}, ::Type{X}) where {M,N,X} =
+    @_adignore Core._hasmethod(logdensity_rel_def, Tuple{M,N,X})
+@inline function _try_logdensity_rel(μ::M, ν::N, x::X) where {M,N,X}
+    _has_logdensity_rel_def(M, N, X) ? logdensity_rel_def(μ, ν, x) : _NoLogdensityRel()
+end
+
+# Unroll the search so that dispatch eliminates unsuccessful checks. Evaluate
+# the one-sided densities only along the prefixes leading to the selected pair.
 @inline function logdensity_def(μ, ν, x)
+    r = _try_logdensity_rel(μ, ν, x)
+    r isa _NoLogdensityRel || return r
     _logdensity_rel_descent(μ, basemeasure_depth(μ), ν, basemeasure_depth(ν), x)
 end
 
@@ -278,65 +307,42 @@ end
     ::StaticInteger{N},
     x,
 ) where {M,N}
-    μsym(i) = Symbol(:μ_, i)
-    νsym(j) = Symbol(:ν_, j)
-    prog = Expr(:block, Expr(:meta, :inline), :(μ_0 = μ), :(ν_0 = ν))
-    terms = Any[]
-    n_checks = 0
-    # Return via a specialized `logdensity_rel_def` method for the current
-    # measure pair, if available. Whether one is available is decided purely
-    # by type, so unsuccessful checks are free at run time:
-    function emit_check!(i, j)
-        r = Symbol(:r_, n_checks)
-        n_checks += 1
-        push!(prog.args, :($r = logdensity_rel_def($(μsym(i)), $(νsym(j)), x)))
-        ret = isempty(terms) ? r : :(+($(terms...), $r))
-        push!(prog.args, :(if !($r isa _NoLogdensityRel)
-            return $ret
-        end))
+    μat(i) = iszero(i) ? :μ : Symbol(:μ_, i)
+    νat(j) = iszero(j) ? :ν : Symbol(:ν_, j)
+    μprefix(i) = Symbol(:μprefix_, i)
+    νprefix(j) = Symbol(:νprefix_, j)
+    prog = Expr(:block, Expr(:meta, :inline), :(μprefix_0 = ()), :(νprefix_0 = ()))
+    for steps in 1:(M+N), j in max(0, steps-M):min(steps, N)
+        i = steps - j
+        if j == 0
+            push!(prog.args, :($(μprefix(i)) = ($(μprefix(i-1))..., $(μat(i-1)))))
+            push!(prog.args, :($(μat(i)) = basemeasure($(μat(i-1)))))
+        end
+        if i == 0
+            push!(prog.args, :($(νprefix(j)) = ($(νprefix(j-1))..., $(νat(j-1)))))
+            push!(prog.args, :($(νat(j)) = basemeasure($(νat(j-1)))))
+        end
+        push!(prog.args, :(r = _try_logdensity_rel($(μat(i)), $(νat(j)), x)))
+        push!(prog.args, :(r isa _NoLogdensityRel || return _relative_prefixes($(μprefix(i)), $(νprefix(j)), r, x)))
     end
-    i = j = 0
-    emit_check!(i, j)
-    # Equalize depths, accumulating one-sided density terms:
-    while M - i > N - j
-        ℓ = Symbol(:ℓμ_, i)
-        push!(prog.args, :($ℓ = logdensity_def($(μsym(i)), x)))
-        push!(prog.args, :($(μsym(i + 1)) = basemeasure($(μsym(i)))))
-        push!(terms, ℓ)
-        i += 1
-        emit_check!(i, j)
+    μroot, νroot = μat(M), νat(N)
+    push!(prog.args, :(r = _root_logdensity_rel($μroot, $νroot, x)))
+    if M + N > 0
+        # A singular root ratio takes precedence over a divergent density at an atom.
+        push!(prog.args, :(_atomic_continuous_pair(_root_kind($μroot), _root_kind($νroot)) && return r))
     end
-    while N - j > M - i
-        ℓ = Symbol(:ℓν_, j)
-        push!(prog.args, :($ℓ = -logdensity_def($(νsym(j)), x)))
-        push!(prog.args, :($(νsym(j + 1)) = basemeasure($(νsym(j)))))
-        push!(terms, ℓ)
-        j += 1
-        emit_check!(i, j)
-    end
-    # Lockstep descent at equal depth:
-    for _ in 1:(M-i)
-        ℓμ, ℓν = Symbol(:ℓμ_, i), Symbol(:ℓν_, j)
-        push!(prog.args, :($ℓμ = logdensity_def($(μsym(i)), x)))
-        push!(prog.args, :($ℓν = -logdensity_def($(νsym(j)), x)))
-        push!(terms, ℓμ, ℓν)
-        push!(prog.args, :($(μsym(i + 1)) = basemeasure($(μsym(i)))))
-        push!(prog.args, :($(νsym(j + 1)) = basemeasure($(νsym(j)))))
-        i += 1
-        j += 1
-        emit_check!(i, j)
-    end
-    # Both measures are at root level now:
-    push!(
-        prog.args,
-        :(r_root = _root_logdensity_rel($(μsym(i)), $(νsym(j)), x)),
-    )
-    # A singular root ratio determines the result even where a density
-    # relative to a continuous root diverges at an atom.
-    roots_singular = :(_atomic_continuous_pair(_root_kind($(μsym(i))), _root_kind($(νsym(j)))))
-    ret = isempty(terms) ? :r_root : :(ifelse($roots_singular, r_root, +($(terms...), r_root)))
-    push!(prog.args, :(return $ret))
+    push!(prog.args, :(return _relative_prefixes($(μprefix(M)), $(νprefix(N)), r, x)))
     return prog
+end
+
+# Assemble the one-sided terms only for the selected pair of prefixes.
+@generated function _relative_prefixes(μs::M, νs::N, r, x) where {M<:Tuple,N<:Tuple}
+    terms = Any[]
+    for k in 1:max(fieldcount(M), fieldcount(N))
+        k <= fieldcount(M) && push!(terms, :(logdensity_def(μs[$k], x)))
+        k <= fieldcount(N) && push!(terms, :(-logdensity_def(νs[$k], x)))
+    end
+    isempty(terms) ? :(r) : :(+($(terms...), r))
 end
 
 # Root measures relate through the kind of reference measure they have a
@@ -344,8 +350,8 @@ end
 # measure on their atoms, continuous roots the density `_lebesgue_logd(μ, x)`
 # relative to Lebesgue measure. Atomic roots are singular relative to
 # continuous ones, support checks take care of points that aren't atoms.
-# Other roots relate only to equal roots: a root type does not determine the
-# measure (pushforwards carry their function as a value, for example).
+# Without a specialized relation, other roots must be equal. A root type
+# alone does not determine its measure (e.g. a pushforward carries its map).
 struct _AtomicRoot end
 struct _ContinuousRoot end
 struct _OtherRoot end
@@ -375,7 +381,7 @@ end
 @noinline function _throw_no_root_rel(μ, ν)
     throw(
         ArgumentError(
-            "No method available to compute the log-density between measures with root measures of type $(nameof(typeof(μ))) and $(nameof(typeof(ν)))",
+            lazy"No method available to compute the log-density between measures with root measures of type $(nameof(typeof(μ))) and $(nameof(typeof(ν)))",
         ),
     )
 end
@@ -392,8 +398,9 @@ equal `space` and `sz` are equal. `dof` is the number of degrees of
 freedom of the variates, `nothing` if not known
 ([`MeasureBase.NoDOF`](@ref)).
 
-Measures with an opaque root measure relate only to measures with an
-equal root measure, other relative densities throw an `ArgumentError`.
+The default relation between opaque roots requires equal root measures.
+Other relative densities need a [`MeasureBase.logdensity_rel_def`](@ref)
+method, or they throw an `ArgumentError`.
 Maps of the ambient space have no volume element for opaque roots, so
 `pushfwd(f, μ)` throws an `ArgumentError` unless it pushes the root
 measure forward, `pushfwd(f, μ, PushfwdRootMeasure())`.

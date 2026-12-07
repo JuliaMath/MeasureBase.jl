@@ -94,6 +94,7 @@ massof(::CountingBase, s::Set) = length(s)
 # The normalized law on a finite set is the uniform distribution on it,
 # drawn by uniform index, the values stay exact:
 const _FiniteCounting = Counting{<:Union{AbstractRange,BoundedInts,AbstractSet}}
+rand_impl(s::_TypedDraw, μ::_FiniteCounting) = rand(s.rng, μ)
 function batched_rand_impl(ctx::GenContext, μ::_FiniteCounting, sz::SizeLike)
     vals = _counting_values(μ.support)
     isempty(vals) && throw(ArgumentError("Can't draw random variates from counting measure on an empty set"))

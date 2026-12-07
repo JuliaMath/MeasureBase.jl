@@ -346,7 +346,7 @@ _bind_logmass(μ::Bind, α::SuperpositionMeasure) =
 
 rootmeasure(::Bind) =
     throw(ArgumentError("root measure is implicit, but can't be instantiated, for Bind"))
-@inline _pushfwd_root(::Bind) = static(false)
+@inline _pushfwd_root(::Bind) = _LocalRootMeasure()
 
 basemeasure(::Bind) = throw(ArgumentError("basemeasure is not available for Bind"))
 
@@ -472,9 +472,9 @@ end
 batched_logdensityof_impl(μ::_BindBy{typeof(vcat)}, x::AbstractVector) = _bind_ld_impl(vcat, μ, x)
 
 
-function rand_impl(ctx::GenContext, μ::Bind)
-    a = rand_impl(ctx, μ.α)
-    b = rand_impl(ctx, _get_β_a(μ, a))
+function rand_impl(ctx::_DrawSource, μ::Bind)
+    a = _draw_component(ctx, μ.α)
+    b = _draw_component(ctx, _get_β_a(μ, a))
     return _combine_variates(μ.f_c, a, b)
 end
 
@@ -484,11 +484,11 @@ batched_rand_impl(ctx::GenContext, μ::Bind, sz::SizeLike) = _batched_rand_point
 
 
 # The normalized joint law weights each primary atom by its secondary mass.
-function rand_impl(ctx::GenContext, ν::NormalizedMeasure{<:Bind})
+function rand_impl(ctx::_DrawSource, ν::NormalizedMeasure{<:Bind})
     μ = ν.base
-    A = Core.Compiler.return_type(rand_impl, Tuple{typeof(ctx),typeof(μ.α)})
-    a = rand_impl(ctx, _normalized_bind_primary(A, μ))
-    b = rand_impl(ctx, normalize(_get_β_a(μ, a)))
+    A = Core.Compiler.return_type(_draw_component, Tuple{typeof(ctx),typeof(μ.α)})
+    a = _draw_component(ctx, _normalized_bind_primary(A, μ))
+    b = _draw_component(ctx, normalize(_get_β_a(μ, a)))
     return _combine_variates(μ.f_c, a, b)
 end
 batched_rand_impl(ctx::GenContext, ν::NormalizedMeasure{<:Bind}, sz::SizeLike) = _batched_rand_pointwise(ctx, ν, sz)
@@ -514,7 +514,7 @@ _positive_constant_mass(::Any) = false
 
 function _transport_base(ν::NormalizedMeasure{<:Bind}, x)
     μ = ν.base
-    T = float(real_numtype(typeof(x)))
+    T = _logd_numtype(x)
     A = Core.Compiler.return_type(testvalue, Tuple{Type{T},typeof(μ.α)})
     return mbind(normalize ∘ asmeasure ∘ μ.f_β, _normalized_bind_primary(A, μ), μ.f_c)
 end

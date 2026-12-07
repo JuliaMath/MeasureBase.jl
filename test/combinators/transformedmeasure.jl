@@ -246,6 +246,58 @@ end
     @test pushfwd(AffineMaps.Mul(2.0), StdNormal()).style isa AdaptRootMeasure
 end
 
+struct _TwoSiteRoot <: AbstractMeasure
+    weight::Int
+end
+MeasureBase.basemeasure(μ::_TwoSiteRoot) = μ
+MeasureBase.logdensity_def(::_TwoSiteRoot, x) = zero(x)
+MeasureBase.insupportof(::_TwoSiteRoot, x) = x in (1, 3)
+MeasureBase.logdensity_rel_def(a::_TwoSiteRoot, b::_TwoSiteRoot, x) = log(a.weight / b.weight)
+
+struct _LocalSpikeAndSlab <: AbstractMeasure end
+MeasureBase.insupportof(::_LocalSpikeAndSlab, x) = x == -1 || 0 < x < 3
+MeasureBase.localmeasure(::_LocalSpikeAndSlab, x) = x < 0 ? 2 * Dirac(-1.0) : 3 * Lebesgue()
+
+@testset "pushforwards of custom and local root measures" begin
+    scale = AffineMaps.Mul(-2.0)
+    sites = mintegrate_exp(log1p, _TwoSiteRoot(1))
+    image = pushfwd(scale, sites)
+    @test densityof(image, -6.0) ≈ 4
+    @test density_rel(image, pushfwd(scale, _TwoSiteRoot(2)), -6.0) ≈ 2
+    @test !insupportof(image, -4.0)
+
+    lognormal = pushfwd(exp, StdNormal(), PushfwdRootMeasure())
+    @test density_rel(pushfwd(scale, lognormal), Lebesgue(), -4.0) ≈ densityof(StdNormal(), log(2)) / 4
+
+    μ = _LocalSpikeAndSlab()
+    @test densityof.(Ref(μ), [-1.0, 2.0, 4.0]) ≈ [2, 3, 0]
+    adapted = pushfwd(scale, μ; varsize = ())
+    carried = pushfwd(scale, μ, PushfwdRootMeasure(); varsize = ())
+    @test logdensities(adapted, [2.0, -4.0, -8.0]) ≈ [log(2), log(3 / 2), -Inf]
+    @test densityof(carried, -4.0) ≈ 3
+    for p in (adapted, carried)
+        @test density_rel(p, Dirac(2.0), 2.0) ≈ 2
+        @test density_rel(Lebesgue(), p, -4.0) ≈ 2 / 3
+        @test logdensity_rel(p, Lebesgue(), -8.0) == -Inf
+    end
+
+    # For B | A=a ~ Normal(a, 1), the log ratio to independent standard
+    # normals is a*b - a^2/2 at (a,b), also after a common bijection.
+    joint = mbind(a -> pushfwd(AffineMaps.Add(a), StdNormal()), StdNormal(), vcat)
+    independent = mcombine(vcat, StdNormal(), StdNormal())
+    f = Base.BroadcastFunction(exp)
+    for style in (AdaptRootMeasure(), PushfwdRootMeasure())
+        @test logdensity_rel(pushfwd(f, joint, style), pushfwd(f, independent, style), exp.([1.0, 2.0])) ≈ 1.5
+    end
+    standard = StdNormal()^2
+    t = transport_to(standard, joint)
+    @test logdensity_rel(pushfwd(t, joint), standard, [1.0, 1.0]) ≈ 0 atol = 1e-14
+    @test logdensity_rel(pushfwd(inverse(t), standard), joint, [1.0, 2.0]) ≈ 0 atol = 1e-14
+    to_uniform = transport_to(StdUniform(), StdNormal())
+    @test density_rel(pushfwd(to_uniform, μ), Dirac(to_uniform(-1.0)), to_uniform(-1.0)) ≈ 2
+    @test density_rel(pushfwd(to_uniform, μ), StdUniform(), to_uniform(2.0)) ≈ 3 / densityof(StdNormal(), 2.0)
+end
+
 @testset "pushforwards of compositions" begin
     # Compositions of bijections push forward like the composed function:
     μ = StdNormal()^2

@@ -53,7 +53,7 @@ unhalf(μ::Half) = μ.parent
     weightedmeasure(logtwo, basemeasure(unhalf(μ)))
 end
 
-@inline rand_impl(ctx::GenContext, μ::Half) = abs(rand_impl(ctx, unhalf(μ)))
+@inline rand_impl(ctx::_DrawSource, μ::Half) = abs(_draw_component(ctx, unhalf(μ)))
 @inline batched_rand_impl(ctx::GenContext, μ::Half, sz::SizeLike) = abs.(batched_rand_impl(ctx, unhalf(μ), sz))
 
 function logdensityof_impl(μ::Half, x)

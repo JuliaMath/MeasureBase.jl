@@ -19,7 +19,7 @@ export StdNormal
 @inline logdensity_def(::StdNormal, x) = -float(x)^2 / 2
 @inline basemeasure(::StdNormal) = WeightedMeasure(static(-0.5 * log2π), LebesgueBase())
 
-@inline rand_impl(ctx::GenContext, ::StdNormal) = randn(ctx)
+@inline rand_impl(ctx::_DrawSource, ::StdNormal) = _standard_draw(randn, ctx)
 @inline batched_rand_impl(ctx::GenContext, ::StdNormal, sz::SizeLike) = _randn_bulk(ctx, sz)
 
 Φ(z) = erfc(-z * invsqrt2) / 2
