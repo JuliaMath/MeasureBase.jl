@@ -2,26 +2,31 @@
 
 # DLMF 8.17.22: Gauss's continued fraction, evaluated by modified Lentz.
 # Scalar state keeps the same evaluator usable in CPU and device kernels.
+@inline _nonzero_denom(z, tiny) = ifelse(abs(z) < tiny, ifelse(signbit(z), -tiny, tiny), z)
+@inline function MeasureBase._beta_fraction_step(a, b, x, y, k, c, d, h, tiny)
+    r = a + 2k
+    kr = k / r
+    even = kr * ((b - k) / (r - one(k))) * x
+    # The paired Lentz multiplier is (1 + odd + even/c) / (1 + odd + even*d).
+    # For a strongly skewed law, odd approaches -1. Form 1 + odd from y = 1 - x.
+    one_plus_odd = muladd(x, muladd((a + k) / r, (k + one(k) - b) / (r + one(k)), kr), y)
+    ec, ed = even / c, even * d
+    numerator = _nonzero_denom(one_plus_odd + ec, tiny)
+    denominator = _nonzero_denom(one_plus_odd + ed, tiny)
+    c = numerator / _nonzero_denom(one(k) + ec, tiny)
+    d = _nonzero_denom(one(k) + ed, tiny) / denominator
+    return c, d, h * (numerator / denominator)
+end
+
 @inline function _beta_fraction(a::T, b::T, x::T, y::T) where {T}
     tiny = floatmin(T) / eps(T)
-    nonzero(z) = ifelse(abs(z) < tiny, ifelse(signbit(z), -tiny, tiny), z)
     c = one(T)
-    d = inv(nonzero(y + ((one(T) - b) / (a + one(T))) * x))
+    d = inv(_nonzero_denom(y + ((one(T) - b) / (a + one(T))) * x, tiny))
     h = d
     # Near the mean of a concentrated law, many more convergents are
     # needed. Elsewhere the residual test terminates the fraction early.
     for m in 1:100_000
-        k = T(m)
-        r = a + 2k
-        kr = k / r
-        even = kr * ((b - k) / (r - one(T))) * x
-        # The paired Lentz multiplier is (1 + odd + even/c) / (1 + odd + even*d).
-        # For a strongly skewed law, odd approaches -1. Form 1 + odd from y = 1 - x.
-        one_plus_odd = muladd(x, muladd((a + k) / r, (k + one(T) - b) / (r + one(T)), kr), y)
-        ec, ed = even / c, even * d
-        numerator, denominator = nonzero(one_plus_odd + ec), nonzero(one_plus_odd + ed)
-        c, d = numerator / nonzero(one(T) + ec), nonzero(one(T) + ed) / denominator
-        h *= numerator / denominator
+        c, d, h = MeasureBase._beta_fraction_step(a, b, x, y, T(m), c, d, h, tiny)
         abs(d * c - one(T)) <= 4eps(T) && return h
     end
     error("Beta transport continued fraction did not converge")
@@ -44,14 +49,16 @@ end
 # loses precision in its first denominator. Use the standardized cumulants
 # through fifth order in the Edgeworth CDF there. The first omitted terms
 # are of order min(a, b)^(-2) for bounded standardized coordinates.
-@inline function _beta_central_logcdf(a, b, x, y)
+@inline function MeasureBase._beta_central_logcdf(a, b, x, y, centered_product = fma)
     s = a + b
     # Recover the rounding error in s for the centered coordinate s*x - a.
     e = min(a, b) - (s - max(a, b))
-    centered = x <= y ? fma(x, s, -a) + x * e : -(fma(y, s, -b) + y * e)
+    centered = ifelse(x <= y, centered_product(x, s, -a) + x * e, -(centered_product(y, s, -b) + y * e))
     scale = sqrt(a * (b / (s + 1)))
     z = centered / scale
-    abs(z) <= 4 || return nothing
+    near = abs(z) <= 4
+    near === false && return false, zero(z)
+    z = ifelse(near, z, zero(z))
     h = (b - a) / scale
     k3 = 2h / (s + 2)
     k4 = 3 * (h * k3 - 2) / (s + 3)
@@ -64,15 +71,15 @@ end
     H8 = z * (z * H6 - 6H5) - 7H6
     correction = k3 * H2 / 6 + k4 * H3 / 24 + k3^2 * H5 / 72 +
         k5 * H4 / 120 + k3 * k4 * H6 / 144 + k3^3 * H8 / 1296
-    log(MeasureBase.Φ(z) - exp(-z^2 / 2) * invsqrt2π * correction)
+    return near, log(MeasureBase.Φ(z) - exp(-z^2 / 2) * invsqrt2π * correction)
 end
 
 @inline function _beta_logcdf(a, b, x, y, prefactor)
     x == 0 && return oftype(x, -Inf)
     y == 0 && return zero(y)
     if min(a, b) >= 1e8
-        central = _beta_central_logcdf(a, b, x, y)
-        isnothing(central) || return central
+        near, central = MeasureBase._beta_central_logcdf(a, b, x, y)
+        near && return central
     end
     if x <= (a + one(a)) / (a + b + 2one(a))
         return min(zero(x), prefactor + log(_beta_fraction(a, b, x, y) / a))

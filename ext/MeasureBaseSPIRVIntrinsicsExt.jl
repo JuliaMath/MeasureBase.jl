@@ -15,8 +15,6 @@ using SpecialFunctions: gamma_inc_taylor_x, loggamma, loggamma1p, loggammadiv
 end
 
 # The regularized Gamma tails use the existing series and continued fraction.
-# Near the mode of a very concentrated Gamma they need O(sqrt(a)) terms.
-# Temme's uniform expansion (DLMF 8.12.3–4) uses two corrections there.
 function _gamma_logtail(a::Float64, x::Float64, upper)
     x == 0 && return upper ? 0.0 : -Inf
     x == Inf && return upper ? -Inf : 0.0
@@ -29,16 +27,8 @@ function _gamma_logtail(a::Float64, x::Float64, upper)
     end
     offset = (x - a) / a
     if a >= 1e8 && abs(offset) <= 0.01
-        η = copysign(sqrt(-2MB.log1pmx(offset)), offset)
-        z = η * sqrt(a)
         right = x >= a
-        abs(z) > 40 && return upper == right ? -Inf : 0.0
-        # Taylor coefficients at η=0 avoid cancellation in C0 and C1.
-        c0 = evalpoly(η, (-1/3, 1/12, -2/135, 1/864, 1/2835))
-        c1 = -1/540 - η/288
-        normal = MB._normlogcdf(-abs(z))
-        correction = (c0 + c1/a) * exp(-z*z/2 - (log(a) + log(2π))/2 - normal)
-        small = normal + log1p(right ? correction : -correction)
+        small = MB._gamma_central_logtail(a, offset, right)
         return upper == right ? small : log(-expm1(small))
     end
     lower = x <= max(1.0, a)

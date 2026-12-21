@@ -4,7 +4,7 @@ module MeasureBaseReactantExt
 
 using Reactant: Reactant, TracedRNumber, TracedRArray, @trace
 using EnzymeCore: ignore_derivatives, within_autodiff
-using SpecialFunctions: loggamma
+using SpecialFunctions: loggamma, loggamma1p
 import MeasureBase
 using MeasureBase: RealValues, IntegerValues, GenContext
 using IntervalSets: Interval, endpoints, closedendpoints
@@ -92,6 +92,108 @@ end
 MeasureBase.convert_realtype(::Type{T}, x::TracedRNumber{<:AbstractFloat}) where {T<:Real} =
     Reactant.TracedUtils.promote_to(TracedRNumber{T}, x)
 MeasureBase.convert_realtype(::Type{T}, x::AbstractArray{<:TracedRNumber{<:AbstractFloat}}) where {T<:Real} = T.(x)
+
+# SpecialFunctions has no traced incomplete Gamma or Beta. Evaluate one
+# tail in log space and recover the other with expm1. Accumulate in
+# Float64 since the fraction loses precision near a concentrated mode.
+const _FixedShape = Union{AbstractFloat,Rational,Integer}
+MeasureBase._gamma_tails(a::_FixedShape, x::TracedRNumber{<:AbstractFloat}) =
+    _traced_tails(_gamma_logtail, MeasureBase._gamma_logpdf, x, a)
+MeasureBase._beta_tails(a::_FixedShape, b::_FixedShape, x::TracedRNumber{<:AbstractFloat}) =
+    _traced_tails(_beta_logtail, MeasureBase._beta_logpdf, x, a, b)
+
+function _traced_tails(tail, logpdf, x::TracedRNumber{T}, shapes...) where {T}
+    R = promote_type(T, map(a -> typeof(float(a)), shapes)...)
+    z = MeasureBase.convert_realtype(Float64, x)
+    # Reverse mode cannot store a tape of data-dependent length. With fixed
+    # shapes the two CDF slopes are the density and its negative.
+    u = within_autodiff() ? ignore_derivatives(z) : z
+    params = map(Float64, shapes)
+    logd = logpdf(params..., u)
+    lower, lp = tail(params..., u, logd)
+    lp = min(zero(u), lp)
+    p = ifelse(lower, exp(lp), -expm1(lp))
+    q = ifelse(lower, -expm1(lp), exp(lp))
+    if within_autodiff()
+        δ = (z - u) * exp(ifelse(isfinite(logd), logd, -Inf))
+        p, q = p + δ, q - δ
+    end
+    return MeasureBase.convert_realtype(R, p), MeasureBase.convert_realtype(R, q)
+end
+
+function _gamma_logtail(a, x, logd)
+    if a >= 1e8
+        # Beyond a one percent deviation the smaller tail underflows.
+        t = clamp((x - a) / a, -0.01, 0.01)
+        return x < a, MeasureBase._gamma_central_logtail(a, t, x >= a)
+    end
+    lower = x <= max(1.0, a)
+    budget = MeasureBase._special_budget(a)
+    # The lower series uses the Taylor expansion of exp(-x) for a < 1.
+    # Its correction to one stays small even as a approaches zero.
+    z = ifelse(lower, x, zero(x))
+    k, term, s = zero(x), one(x), zero(x)
+    @trace while (abs(term) > eps(Float64) * abs(s)) & (k < budget)
+        k = k + 1
+        r = z / (a + k)
+        term = term * ifelse(a < 1, -r * ((a + (k - 1)) / k), r)
+        s = s + term
+    end
+    prefactor = if a < 1
+        a * log(x) - loggamma1p(a)
+    else
+        logd + log(x) - log(a)
+    end
+    lp = ifelse(k < budget, prefactor + log1p(s), NaN)
+
+    # Wallis recurrence for the upper fraction, normalized by the latest
+    # denominator. The two initial state values must not alias under tracing.
+    b = ifelse(lower, one(x), x - a) + 1
+    r = inv(b)
+    prev, h, k = zero(x), copy(r), zero(x)
+    @trace while !lower & (abs(h - prev) > eps(Float64) * abs(h)) & (k < budget)
+        k = k + 1
+        c = k * (a - k) * r
+        r = inv(b + 2k + c)
+        prev, h = h, ((b + 2k) * h + c * prev) * r
+    end
+    lq = ifelse(k < budget, logd + log(x) + log(h), NaN)
+    return lower, ifelse(lower, lp, lq)
+end
+
+# Reactant lacks fma. Center x before multiplying and evaluate the
+# rounding error of the fixed center with a host fma.
+function _centered_product(x, s, offset)
+    center = -offset / s
+    (x - center) * s + fma(center, s, offset)
+end
+
+function _beta_logtail(a, b, x, logd)
+    if a == 1
+        return false, b * log1p(-x)
+    elseif b == 1
+        return true, a * log(x)
+    end
+    near, central = if min(a, b) >= 1e8
+        MeasureBase._beta_central_logcdf(a, b, x, 1 - x, _centered_product)
+    else
+        false, zero(x)
+    end
+    lower = x <= (a + 1) / (a + b + 2)
+    u, v = ifelse(lower, x, 1 - x), ifelse(lower, 1 - x, x)
+    r, s = ifelse(lower, a, b), ifelse(lower, b, a)
+    c = one(x)
+    d = inv(v + ((1 - s) / (r + 1)) * u)
+    k, h = zero(x), copy(d)
+    tiny = floatmin(Float64) / eps(Float64)
+    @trace while !near & ((k == 0) | (abs(c * d - 1) > 4eps(Float64))) & (k < 100_000)
+        k = k + 1
+        c, d, h = MeasureBase._beta_fraction_step(r, s, u, v, k, c, d, h, tiny)
+    end
+    lp = logd + log(x) + log1p(-x) + log(h / r)
+    tail = ifelse(u == 0, -Inf, ifelse(k < 100_000, lp, NaN))
+    return near | lower, ifelse(near, central, tail)
+end
 
 # CHLO provides erf_inv but no erfc_inv, and `erf_inv(2p - 1)` saturates in
 # the tails, so traced code uses Wichura's rational approximation of the

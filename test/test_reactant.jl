@@ -247,13 +247,38 @@ _plain(x::Number) = Float64(x)
             xd = rand(d, 10)
             test_traced(x -> logdensities(m, x), xd)
             f = transport_to(StdNormal(), m)
-            if d isa Union{Gamma,Beta}
-                # SpecialFunctions' incomplete gamma and beta functions have no Reactant methods:
-                @test_broken @jit((x -> copy(f.(x)))(Reactant.to_rarray(xd))) isa AbstractArray
-            else
-                test_traced(x -> f.(x), xd)
+            test_traced(x -> f.(x), xd)
+            # The inverse incomplete Gamma and Beta functions still need traced quantiles.
+            if !(d isa Union{Gamma,Beta})
                 test_traced(z -> inverse(f).(z), randn(10))
             end
+        end
+        # In both tails, dz/dx = density(x) / φ(z).
+        for (d, xs) in ((Gamma(0.1, 0.3), [1e-8, 0.1, 0.4, 5.0]),
+                        (Beta(1f4, 5f3), Float32[0.65, 0.66, 2/3, 0.68]))
+            m = asmeasure(d)
+            f = transport_to(StdNormal(), m)
+            z = test_traced(x -> f.(x), xs)
+            @test eltype(z) == eltype(xs)
+            score = x -> sum(f.(x))
+            xr = Reactant.to_rarray(xs)
+            slopes = only(@jit Enzyme.gradient(Enzyme.Reverse, score, xr))
+            expected = exp.(logdensities(m, xs) .- logdensities(StdNormal(), f.(xs)))
+            @test all(isapprox.(Array(slopes), expected))
+        end
+        # A unit shape gives an exact log tail even at extreme skew.
+        for d in (Beta(1.0, 1e-12), Beta(1e-12, 1.0))
+            f = transport_to(StdNormal(), asmeasure(d))
+            test_traced(x -> f.(x), [0.0, 0.25, 0.75, 1.0])
+        end
+        # Rational shapes promote the CDF to Float64, where x² stays positive.
+        f = transport_to(StdNormal(), asmeasure(Beta(2//1, 1//1)))
+        test_traced(x -> f.(x), Float32[1f-30, 0.25])
+        # Near these means the series and fraction exceed their iteration limits.
+        for (d, xs) in ((Gamma(1e13, 1.0), 1e13 .+ [-1e6, 0.0, 1e6]),
+                        (Beta(1e14, 1e14), 0.5 .+ [-1e-8, 0.0, 1e-8, 2e-7]))
+            f = transport_to(StdNormal(), asmeasure(d))
+            test_traced(x -> f.(x), xs)
         end
         test_traced(x -> logdensities(asmeasure(Poisson(2.7)), x), Float64.(rand(Poisson(2.7), 10)))
         test_traced(x -> logdensities(asmeasure(Poisson(1000f0)), x), Float32[0, 9, 10, 970, 1000, 1030])

@@ -64,6 +64,20 @@ const _concentrated = 10
     ifelse(near, series, _log1p_of(tf, rf) - tf)
 end
 
+# Near the mode of a concentrated Gamma the series needs O(sqrt(a))
+# terms. Temme's expansion (DLMF 8.12.3–4) uses two corrections there.
+function MeasureBase._gamma_central_logtail(a, offset, right)
+    η = copysign(sqrt(-2 * _log1pmx_of(offset, 1 + offset)), offset)
+    z = min(abs(η) * sqrt(a), 40.0)
+    # Taylor coefficients at η=0 avoid cancellation in C0 and C1.
+    c0 = evalpoly(η, (-1/3, 1/12, -2/135, 1/864, 1/2835))
+    c1 = -1/540 - η/288
+    normal = MeasureBase._normlogcdf(-z)
+    correction = (c0 + c1/a) * exp(-z*z/2 - (log(a) + log(2π))/2 - normal)
+    small = normal + log1p(ifelse(right, correction, -correction))
+    return ifelse(z == 40, -Inf, small)
+end
+
 # Log-density of the gamma distribution with unit scale at `y >= 0`:
 @inline function _gamma_logd(α, y)
     direct = _clog(α - 1, y) - y - loggamma(α)
@@ -259,6 +273,7 @@ end
 # the autodiff extensions.
 @inline MeasureBase._gamma_cdf(α, x) = MeasureBase._gamma_cdf_impl(MeasureBase._dualtag(α, x), α, x)
 @inline MeasureBase._gamma_ccdf(α, x) = MeasureBase._gamma_ccdf_impl(MeasureBase._dualtag(α, x), α, x)
+@inline MeasureBase._gamma_tails(α, x) = (_gamma_cdf(α, x), _gamma_ccdf(α, x))
 @inline MeasureBase._gamma_quantile(α, p) = MeasureBase._gamma_quantile_impl(MeasureBase._dualtag(α, p), α, p)
 @inline MeasureBase._gamma_cquantile(α, q) = MeasureBase._gamma_cquantile_impl(MeasureBase._dualtag(α, q), α, q)
 @inline MeasureBase._beta_cdf(α, β, x) = first(MeasureBase._beta_cdf_pair(α, β, x))
@@ -489,6 +504,7 @@ end
 
 # Both Beta probabilities from a variate and its complement, which a
 # transformation may supply separately.
+@inline MeasureBase._beta_tails(α, β, z) = _beta_tails(α, β, z, 1 - z)
 @inline function _beta_tails(α, β, z, c)
     lower = z <= c
     if lower isa Bool
@@ -508,7 +524,7 @@ end
 @inline MeasureBase.preferred_stdmeasure(::Type{<:Gamma}) = StdLogistic
 @inline function MeasureBase.transport_to_std(::Type{StdLogistic}, d::Gamma, x)
     u = _gamma_trafo_arg(x / d.θ)
-    _nan_outside(d, x, _logit_of_tails(_gamma_cdf(d.α, u), _gamma_ccdf(d.α, u)))
+    _nan_outside(d, x, _logit_of_tails(MeasureBase._gamma_tails(d.α, u)...))
 end
 @inline function MeasureBase.transport_from_std(::Type{StdLogistic}, d::Gamma, l)
     _nan_or(l, d.θ * _gamma_tail_quantile(d.α, logistic(l), logistic(-l)))
@@ -517,7 +533,7 @@ end
 @inline MeasureBase.preferred_stdmeasure(::Type{<:Beta}) = StdLogistic
 @inline function MeasureBase.transport_to_std(::Type{StdLogistic}, d::Beta, x)
     u = _nonnan(_unit_clamp(x), 1 // 2)
-    _nan_outside(d, x, _logit_of_tails(_beta_tails(d.α, d.β, u, 1 - u)...))
+    _nan_outside(d, x, _logit_of_tails(MeasureBase._beta_tails(d.α, d.β, u)...))
 end
 @inline function MeasureBase.transport_from_std(::Type{StdLogistic}, d::Beta, l)
     _nan_or(l, _beta_tail_quantile(d.α, d.β, logistic(l), logistic(-l)))

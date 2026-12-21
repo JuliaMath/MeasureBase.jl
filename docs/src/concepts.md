@@ -131,12 +131,15 @@ evaluated measure by measure, each with its own batched kernel.
   matrices and vector variates of the same type (`Float32` or `Float64`).
 - Under Reactant, batched Gamma, Beta and Dirichlet densities compile with
   fixed distribution parameters. Gamma and Beta transports to `StdNormal()`
-  require incomplete gamma and beta functions that SpecialFunctions does
-  not implement for traced inputs. Capture a fixed `Dirichlet` or
+  support traced variates and their first derivatives. The inverse
+  transports still require untraced inputs. Capture a fixed `Dirichlet` or
   dense-covariance `MvNormal` when tracing over the variates. Their
   parameter structs cannot store traced arrays. Products of scalar
   `Normal` marginals accept traced variates with captured or
   device-resident mean and scale columns.
+- On the host and under Reactant, a Beta shape near machine epsilon
+  can make the smaller tail round to zero even at an interior point.
+  The resulting standard normal variate then saturates.
 - On JLArrays, Dirichlet batches support density evaluation. Use host
   arrays for the transport from standard logistic coordinates to the
   simplex, since its stick-breaking setup requires a `reverse` kernel

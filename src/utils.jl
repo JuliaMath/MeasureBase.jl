@@ -171,10 +171,15 @@ convert_realtype(::Type{T}, x::AbstractArray) where {T<:Real} =
 # `_beta_cdf_dshape`):
 function _gamma_cdf end
 function _gamma_ccdf end
+function _gamma_tails end
+function _gamma_central_logtail end
 function _gamma_quantile end
 function _gamma_cquantile end
 function _beta_cdf end
 function _beta_cdf_pair end
+function _beta_tails end
+function _beta_central_logcdf end
+function _beta_fraction_step end
 function _beta_quantile end
 function _beta_quantile_pair end
 function _gamma_logpdf end
