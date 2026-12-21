@@ -42,15 +42,10 @@ end
 
 # Distributions without standard transports only have Distributions'
 # samplers, which run on the host. Other compute units need a sampler that
-# runs on them, like the one for Bernoulli distributions below:
+# runs on them, like the ones in discrete_samplers.jl:
 function _nonnative_rand(ctx::GenContext, m::DistributionMeasure, sz::SizeLike)
     _check_std_transport(m.obj)
     MeasureBase._rand_default(ctx, m, sz)
-end
-# Bernoulli variates compare uniform variates with the success probability,
-# branch-free and exact:
-function _nonnative_rand(ctx::GenContext, m::AsMeasure{<:Bernoulli}, sz::SizeLike)
-    MeasureBase._rand_bulk(ctx, sz) .< convert(get_precision(ctx), Distributions.succprob(m.obj))
 end
 
 @inline function _native_rand(ctx::GenContext, d::Distribution)
@@ -139,7 +134,7 @@ end
 @inline _native_draw(::Type{<:Real}, ::Distribution, x) = x
 
 # Transformed atoms stay exact as well:
-@inline MeasureBase._pushfwd_draw(::GenContext, ::DistributionMeasure{<:Any,Discrete}, y) = y
+@inline MeasureBase._atomic_draw(::Type{<:DistributionMeasure{<:Any,Discrete}}) = true
 
 # Constant RNGs (for test values) only draw floats, but Distributions'
 # samplers draw integer ranges and may reject constant draws forever, so
@@ -347,6 +342,12 @@ struct _UnitSphere end
 @inline MeasureBase.rootmeasure(m::AsMeasure{<:Distributions.DiscreteNonParametric}) = _atoms_root(m.obj)
 @inline _atoms_root(::Distributions.DiscreteNonParametric{<:Integer}) = Counting()
 @inline _atoms_root(d::Distributions.DiscreteNonParametric) = Counting(Distributions.support(d))
+
+@inline function MeasureBase._atomic_preimage(m::AsMeasure{<:Distributions.DiscreteNonParametric}, f, y, x::AbstractFloat)
+    s = Distributions.support(m.obj)
+    eltype(s) <: Integer && return MeasureBase._lattice_preimage(Counting(), f, y, x)
+    return MeasureBase._sorted_preimage(s, f, y, x)
+end
 
 @inline MeasureBase.basemeasure(m::DistributionMeasure) = rootmeasure(m)
 

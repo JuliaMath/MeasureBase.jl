@@ -105,6 +105,7 @@ end
 # A vanishing integrand shows as a density of `-Inf`, so the support
 # check doesn't need to evaluate it:
 @inline insupportof(d::DensityMeasure, x) = insupportof(d.base, x)
+@inline _relative_support(d::DensityMeasure, x) = _relative_support(d.base, x)
 
 Adapt.adapt_structure(to, μ::DensityMeasure) = DensityMeasure(_adapt_integrand(to, μ.f), Adapt.adapt(to, μ.base))
 _adapt_integrand(to, f) = Adapt.adapt(to, f)

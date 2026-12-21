@@ -90,8 +90,13 @@ MeasureBase.convert_realtype(::Type{T}, x::AbstractArray{<:TracedRNumber{<:Abstr
 # CHLO provides erf_inv but no erfc_inv, and `erf_inv(2p - 1)` saturates in
 # the tails, so traced code uses Wichura's rational approximation of the
 # standard normal quantile (algorithm AS 241, PPND16), branch-free and
-# accurate to a few 1e-16 relative in both tails:
+# accurate to a few 1e-16 relative in both tails for Float64:
 MeasureBase.Φinv(p::TracedRNumber{T}) where {T<:Real} = _ppnd16(p, float(T))
+# The central numerator has a coefficient larger than floatmax(Float16).
+function MeasureBase.Φinv(p::TracedRNumber{Float16})
+    q = MeasureBase.convert_realtype(Float32, p)
+    MeasureBase.convert_realtype(Float16, _ppnd16(q, Float32))
+end
 
 const _ppnd16_a = (3.387132872796366608, 133.14166789178437745, 1971.5909503065514427, 13731.693765509461125,
     45921.953931549871457, 67265.770927008700853, 33430.575583588128105, 2509.0809287301226727)

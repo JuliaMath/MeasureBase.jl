@@ -60,6 +60,7 @@ end
 # measures without fixed variate sizes generate their variates one by one.
 
 rand_impl(ctx::GenContext, μ::PowerMeasure) = _pwr_rand(ctx, μ, fixed_stream_size(pwr_base(μ)))
+@inline _preserves_values(ctx, c::PowerMeasure, T, x, y) = _preserves_values(ctx, pwr_base(c), T, x, y)
 _pwr_rand(ctx::GenContext, μ::PowerMeasure, ::True) = _pwr_variate(μ, batched_rand_impl(ctx, μ, ()))
 function _pwr_rand(ctx::GenContext, μ::PowerMeasure, ::False)
     ν = pwr_base(μ)
@@ -131,7 +132,10 @@ end
         return _NoLogdensityRel()
     end
     xs = _stream_variate(μ, x)
-    if isconcretetype(eltype(xs)) && !_has_logdensity_rel_def(typeof(a), typeof(b), eltype(xs))
+    # A pushforward can have a local or transformed reference whose relation
+    # is only available after descending at the individual variate.
+    if !(a isa PushforwardMeasure || b isa PushforwardMeasure) &&
+            isconcretetype(eltype(xs)) && !_has_logdensity_rel_def(typeof(a), typeof(b), eltype(xs))
         # Use the batched base-density kernels where the factors have a stream
         # rank. Otherwise, each entry of a power-shaped variate is one point.
         if (_stream_ndims(a) isa StaticInteger && _stream_ndims(b) isa StaticInteger) ||
@@ -141,7 +145,9 @@ end
     end
     _check_pwr_shape(μ, xs)
     isempty(xs) && return zero(_logd_numtype(x))
-    return sum(y -> unsafe_logdensity_rel(a, b, y), xs)
+    ratio(y) = unsafe_logdensity_rel(a, b, y)
+    _is_host_array(xs) && return sum(ratio, xs)
+    return sum(_pwr_device_map(ratio, x, xs))
 end
 
 # Localization of a power at nested variates can produce an array product.
@@ -365,7 +371,27 @@ end
 end
 @inline _pwr_stream_leaves(ν, a::AbstractArray, dims) = a
 @inline function _pwr_stream_leaves(ν::ProductMeasure{<:Union{Tuple,NamedTuple}}, a::AbstractArray, dims)
-    _stream_batch(ν, maybestatic_reshape(a, (_fixed_stream_length(ν), dims...)))
+    # Reshaping a vector allocates an array header. A view keeps the stream lazy.
+    stream = a isa Vector ? view(a, :) : a
+    _stream_batch(ν, maybestatic_reshape(stream, (_fixed_stream_length(ν), dims...)))
+end
+
+# Resolve both whole-power supports before adding singular factor ratios.
+@inline function _relative_support(μ::PowerMeasure, x::AbstractArray)
+    _check_pwr_variate(μ, x)
+    xs = _stream_variate(μ, x)
+    check = Base.Fix1(_relative_support, pwr_base(μ))
+    _is_host_array(xs) && return mapreduce(check, &, xs; init = true)
+    return all(_pwr_device_map(check, x, xs))
+end
+
+# Broadcast over the original device storage when structured factors contain
+# array views, which need not share the storage's broadcast style.
+@inline _pwr_device_map(f::F, x, xs) where {F} = broadcast(f, xs)
+@inline function _pwr_device_map(f::F, x::AbstractArray{<:Number}, xs::StructArray) where {F}
+    isempty(x) && return broadcast(f, xs)
+    streams = reshape(x, :, size(xs)...)
+    _materialize(_broadcast_variate_slices(f, streams, selectdim(streams, 1, 1)))
 end
 
 # Support checks of powers run over the flat variate storage where the

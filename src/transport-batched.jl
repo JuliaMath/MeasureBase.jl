@@ -63,7 +63,7 @@ end
     throw(ArgumentError("Concatenating batches of variates requires MeasureBase.mspace_ndims to be declared for the measures involved"))
 end
 @inline function _as_stream_batch(X::Union{Tuple,NamedTuple}, μ::ProductMeasure)
-    vcat(map(_as_stream_batch, values(X), values(marginals(μ)))...)
+    _vcat_streams(map(_as_stream_batch, values(X), values(marginals(μ)))...)
 end
 function _as_stream_batch(X::Union{Tuple,NamedTuple}, μ::PowerMeasure)
     ν, _ = _pwr_unwrap(μ)
@@ -73,7 +73,7 @@ function _as_stream_batch(X::Union{Tuple,NamedTuple}, μ::PowerMeasure)
         A = _as_stream_batch(Xi, m)
         reshape(A, (size(A, 1), n, ntuple(i -> size(A, 1 + n_pwr + i), Val(ndims(A) - 1 - n_pwr))...))
     end
-    merge_leading_dims(vcat(parts...), static(2))
+    merge_leading_dims(_vcat_streams(parts...), static(2))
 end
 
 # The standard variates of a single variate must form a vector:

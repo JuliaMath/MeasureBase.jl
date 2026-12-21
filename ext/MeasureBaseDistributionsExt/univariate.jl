@@ -5,6 +5,11 @@
 
 @inline MeasureBase.check_dof(a::Distribution{Univariate}, b::Distribution{Univariate}) = nothing
 
+MeasureBase._symmetric_about_zero(::AsMeasure{<:Union{Exponential,LogNormal,Weibull,Gamma,Beta}}) = static(false)
+MeasureBase._symmetric_about_zero(m::AsMeasure{<:Union{Normal,Logistic,Laplace,Cauchy}}) =
+    static(iszero(Distributions.location(m.obj)))
+MeasureBase._symmetric_about_zero(m::AsMeasure{<:Uniform}) = static(minimum(m.obj) == -maximum(m.obj))
+
 _dist_params_numtype(d::Distribution) = real_numtype(typeof(Distributions.params(d)))
 
 @inline function _result_numtype(d::Distribution{Univariate}, x::T) where {T<:Number}

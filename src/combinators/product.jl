@@ -161,6 +161,18 @@ end
 # Relative densities between products evaluate marginal-wise. Support
 # checks happen at the logdensity_rel level for the whole products, so the
 # unsafe marginal evaluation suffices here:
+@inline _relative_support(μ::ProductMeasure{<:Tuple}, x) =
+    mapreduce(_relative_support, &, marginals(μ), _product_variate(μ, x))
+@inline _relative_support(μ::ProductMeasure{<:NamedTuple}, x) =
+    mapreduce(_relative_support, &, values(marginals(μ)), _named_values(μ, x))
+@inline _relative_support(μ::ProductMeasure{<:AbstractArray}, x::AbstractArray) =
+    all(broadcast(_relative_support, marginals(μ), x))
+@inline function _relative_support(μ::ProductMeasure{<:AbstractArray{M}}, x::AbstractArray{<:Number}) where {M}
+    k = _static_ndims_of(stream_ndims(M))
+    _check_product_arg(marginals(μ), x, k)
+    all(broadcast(_relative_support, marginals(μ), _marginal_variates(x, k)))
+end
+
 @inline logdensity_def(μ::ProductMeasure, ν::ProductMeasure, x) =
     logdensity_rel_def(μ, ν, x)
 @inline function logdensity_rel_def(μ::ProductMeasure, ν::ProductMeasure, x)

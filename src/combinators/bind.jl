@@ -313,6 +313,7 @@ end
 
 
 @inline insupportof(μ::Bind, ::Any) = NoFastInsupport{typeof(μ)}()
+@inline _relative_support(μ, x, ::NoFastInsupport{<:Bind}) = !isneginf(logdensityof(μ, x))
 
 @inline _unweighted(μ::Bind) = mbind(_unweighted ∘ μ.f_β, _unweighted(μ.α), μ.f_c)
 
@@ -371,7 +372,7 @@ unsafe_logdensityof(μ::Bind, x) = logdensityof_impl(μ, x)
 # where it may be undefined, except for traced or device conditions:
 @inline function _bind_ld(ℓ_a, ℓ_b::F) where {F}
     ℓ = dynamic(ℓ_a)
-    _select(isneginf(ℓ), () -> ℓ, () -> ℓ + ℓ_b())
+    _select(isneginf(ℓ), () -> ℓ, () -> _add_logdensities(ℓ, ℓ_b()))
 end
 
 function _bind_ld_impl(::typeof(tuple), μ::Bind, xy::Tuple{Vararg{Any,2}})
@@ -423,13 +424,13 @@ function logdensityof_with_rest(μ::_BindBy{typeof(vcat)}, x::AbstractVector)
     ℓ_a, a, x2 = logdensityof_with_rest(μ.α, x)
     ℓ_b, b, x_rest = logdensityof_with_rest(_get_β_a_consumed(μ, a), x2)
     x_μ, _ = maybestatic_split(x, maybestatic_length(x) - maybestatic_length(x_rest))
-    return ℓ_a + ℓ_b, x_μ, x_rest
+    return _add_logdensities(ℓ_a, ℓ_b), x_μ, x_rest
 end
 
 function logdensityof_with_rest(μ::_BindBy{typeof(merge)}, x::NamedTuple)
     ℓ_a, a, x2 = logdensityof_with_rest(μ.α, x)
     ℓ_b, b, x_rest = logdensityof_with_rest(_get_β_a(μ, a), x2)
-    return ℓ_a + ℓ_b, merge(a, b), x_rest
+    return _add_logdensities(ℓ_a, ℓ_b), merge(a, b), x_rest
 end
 
 # Batches of merge-bind resp. tuple-bind variates are named tuples resp.
@@ -441,15 +442,20 @@ function batched_logdensityof_impl(μ::_BindBy{typeof(merge)}, X::NamedTuple)
 end
 function batched_logdensityof_impl(μ::_BindBy{typeof(tuple)}, X::Tuple{Any,Any})
     X_α, X_β = X
-    _bind_batch_ld(μ, _materialize(batched_logdensityof_impl(μ.α, X_α)), X_α, X_β)
+    _bind_batch_ld(μ, _materialize(_checked_batched_kernel(logdensityof_impl, μ.α, X_α)), X_α, X_β)
 end
 _bind_batch_ld(μ::Bind, ℓ_α::Number, a, b) = _bind_ld(ℓ_α, () -> logdensityof(_get_β_a(μ, a), b))
 function _bind_batch_ld(μ::Bind, ℓ_α::AbstractArray, X_α, X_β)
+    _has_batch_axes(X_β, axes(ℓ_α)) || throw(ArgumentError("Primary and secondary bind batches must have the same batch axes"))
     B = ndims(ℓ_α)
     map(CartesianIndices(ℓ_α)) do i
         _bind_batch_ld(μ, ℓ_α[i], _batch_row(X_α, i, B), _batch_row(X_β, i, B))
     end
 end
+
+# The conditional variate can have leading dimensions of its own.
+_has_batch_axes(X::Union{Tuple,NamedTuple}, ax) = all(x -> _has_batch_axes(x, ax), X)
+_has_batch_axes(X, ax) = ndims(X) >= length(ax) && axes(X)[end-length(ax)+1:end] == ax
 
 # The variate at index `i` of a batch with `B` batch dimensions:
 _batch_row(X::Union{Tuple,NamedTuple}, i::CartesianIndex, B::Integer) = map(Xc -> _batch_row(Xc, i, B), X)
@@ -474,8 +480,9 @@ batched_logdensityof_impl(μ::_BindBy{typeof(vcat)}, x::AbstractVector) = _bind_
 
 function rand_impl(ctx::_DrawSource, μ::Bind)
     a = _draw_component(ctx, μ.α)
-    b = _draw_component(ctx, _get_β_a(μ, a))
-    return _combine_variates(μ.f_c, a, b)
+    β = _get_β_a(μ, a)
+    b = _draw_component(ctx, β)
+    return _combine_draws(ctx, μ.f_c, (μ.α, β), a, b)
 end
 
 # The secondary measure depends on the primary variate, so batches are
@@ -487,9 +494,11 @@ batched_rand_impl(ctx::GenContext, μ::Bind, sz::SizeLike) = _batched_rand_point
 function rand_impl(ctx::_DrawSource, ν::NormalizedMeasure{<:Bind})
     μ = ν.base
     A = Core.Compiler.return_type(_draw_component, Tuple{typeof(ctx),typeof(μ.α)})
-    a = _draw_component(ctx, _normalized_bind_primary(A, μ))
-    b = _draw_component(ctx, normalize(_get_β_a(μ, a)))
-    return _combine_variates(μ.f_c, a, b)
+    α = _normalized_bind_primary(A, μ)
+    a = _draw_component(ctx, α)
+    β = normalize(_get_β_a(μ, a))
+    b = _draw_component(ctx, β)
+    return _combine_draws(ctx, μ.f_c, (α, β), a, b)
 end
 batched_rand_impl(ctx::GenContext, ν::NormalizedMeasure{<:Bind}, sz::SizeLike) = _batched_rand_pointwise(ctx, ν, sz)
 

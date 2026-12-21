@@ -140,6 +140,8 @@ end
 @inline _ndims_of_size_type(::Type{<:Tuple{Vararg{Any,N}}}, ::Type) where {N} = N
 @inline _ndims_of_size_type(::Type{StaticArrays.Size{S}}, ::Type) where {S} = length(S)
 @inline _ndims_of_size_type(::Type{_UndeclaredVarSize}, ::Type{MU}) where {F,M,MU<:_UndeclaredPushfwd{F,M}} = _type_ndims(_image_type(F, M), MU)
+# A heterogeneous product may have no common map or origin type.
+@inline _ndims_of_size_type(::Type{_UndeclaredVarSize}, ::Type{MU}) where {MU} = NoMSpaceElementSize{MU}()
 
 @inline fixed_stream_size(::Type{<:PushforwardMeasure{<:Any,<:Any,<:Any,<:Any,VS}}) where {VS} = static(VS <: SizeLike)
 @inline function fixed_stream_size(::Type{MU}) where {F,M,MU<:_UndeclaredPushfwd{F,M}}
@@ -308,15 +310,62 @@ for (head, func) in [(:logdensityof_impl, :logdensityof), (:logdensity_def, :log
     end
 end
 
-@inline _pushfwd_preimage(ν, y) = _pushfwd_preimage(ν, y, _apply_to_variate(unwrap(ν.finv), y))
-@inline _pushfwd_preimage(ν, y, x) = x
-@inline function _pushfwd_preimage(ν, y, x::AbstractFloat)
-    origin = localmeasure(ν.origin, x)
+@inline _pushfwd_preimage(ν, y) = _atomic_preimage(ν.origin, unwrap(ν.f), y, _apply_to_variate(unwrap(ν.finv), y))
+@inline function _pushfwd_preimage(ν::_ElementwisePushfwd{M,PushfwdRootMeasure}, y::AbstractArray{<:AbstractArray}) where {M}
+    flat = _flat_batch(y)
+    flat === y && return _apply_to_variate(ν.finv, y)
+    return _pushfwd_preimage(ν, flat)
+end
+@inline function _pushfwd_preimage(ν::_ElementwisePushfwd{M,PushfwdRootMeasure}, y::Union{Tuple,AbstractArray{<:Number}}) where {M}
+    # A broadcast acts on each scalar atom independently, also in flat batches.
+    μ, n = _pwr_unwrap(ν.origin)
+    f, finv = ν.f.f, ν.finv.f
+    preimage(m, t) = _atomic_preimage(m, f, t, finv(t))
+    if ν.origin isa ProductMeasure{<:Tuple} && all(m -> _stream_ndims(m) isa StaticInteger{0}, marginals(μ))
+        if y isa AbstractArray
+            _check_stream_length(μ, y, static(true))
+            y = _stream_batch(μ, y)
+        end
+        _check_marginal_count(marginals(μ), y)
+        return map((m, t) -> broadcast(Base.Fix1(preimage, m), t), marginals(μ), y)
+    elseif μ isa ProductMeasure{<:AbstractArray}
+        mar = marginals(μ)
+        if _static_ndims_of(stream_ndims(eltype(mar))) isa StaticInteger{0}
+            _check_flatsize(y, maybestatic_size(mar))
+            return _materialize(_marginal_broadcast(preimage, mar, y))
+        end
+    elseif !iszero(n) && _stream_ndims(μ) isa StaticInteger{0} && _pushfwd_root(μ) isa True
+        return broadcast(Base.Fix1(preimage, μ), y)
+    end
+    return ν.finv(y)
+end
+@inline _atomic_preimage(μ, f, y, x) = x
+@inline function _atomic_preimage(μ, f, y, x::AbstractFloat)
+    origin = localmeasure(μ, x)
     _has_basemeasure(typeof(origin)) || return x
-    return _lattice_preimage(rootmeasure(origin), unwrap(ν.f), y, x)
+    return _lattice_preimage(rootmeasure(origin), f, y, x)
 end
 @inline _lattice_preimage(root, f, y, x) = x
 @inline _lattice_preimage(root::Dirac, f, y, x) = f(root.x) == y ? root.x : oftype(x, NaN)
+@inline function _lattice_preimage(root::Counting, f, y, x)
+    s = root.support
+    s isa AbstractRange{<:Real} && return _sorted_preimage(s, f, y, x, step(s) < 0)
+    s isa Union{AbstractVector{<:Real},AbstractSet{<:Real}} || return x
+    for a in s
+        f(a) == y && return a
+    end
+    return _missing_atom(s, x)
+end
+@inline _missing_atom(s, x) = eltype(s) <: AbstractFloat ? convert(eltype(s), NaN) : oftype(x, NaN)
+
+# On sorted supports check the two atoms bracketing the rounded inverse.
+@inline function _sorted_preimage(s, f, y, x, rev = false)
+    i = searchsortedfirst(s, x; rev)
+    i <= lastindex(s) && f(s[i]) == y && return s[i]
+    i > firstindex(s) && f(s[i - 1]) == y && return s[i - 1]
+    return _missing_atom(s, x)
+end
+
 const _IntegerCounting = Counting{<:Union{IntegerValues,BoundedInts,AbstractRange{<:Integer},AbstractSet{<:Integer},AbstractVector{<:Integer}}}
 @inline function _lattice_preimage(root::_IntegerCounting, f, y, x)
     k = round(x)
@@ -339,7 +388,10 @@ for (bhead, head) in [(:batched_logdensityof_impl, :logdensityof_impl), (:batche
         _batched_kernel($head, ν.origin, X)
     end
 end
-@inline _batched_pushfwd_preimage(ν, Y, n) = _apply_batched(ν.finv, Y, ν)
+@inline function _batched_pushfwd_preimage(ν, Y, n)
+    ν isa _ElementwisePushfwd && return _pushfwd_preimage(ν, Y)
+    return _apply_batched(ν.finv, Y, ν)
+end
 @inline _batched_pushfwd_preimage(ν, Y, ::StaticInteger{0}) = broadcast(Base.Fix1(_pushfwd_preimage, ν), Y)
 
 function _elementwise_pushfwd_ld(f::F, ν::PushforwardMeasure, Y, k::StaticInteger) where {F}
@@ -368,6 +420,13 @@ end
 @inline insupportof(ν::_LocalPushforward, y) = insupportof(ν.origin, _pushfwd_preimage(ν, y))
 @inline insupportof(ν::_NonBijectivePusfwdMeasure{M,PushfwdRootMeasure}, y) where {M} = NoFastInsupport{typeof(ν)}()
 @inline insupportof(ν::_NonBijectivePusfwdMeasure{M,_LocalRootMeasure}, y) where {M} = NoFastInsupport{typeof(ν)}()
+
+@inline _relative_support(ν::_NonBijectivePusfwdMeasure, y) = true
+@inline function _relative_support(ν::PushforwardMeasure, y)
+    # Opaque references must establish comparability even off their manifold.
+    _pushfwd_root(ν.origin) isa _NoAmbientVolume && return true
+    return _relative_support(ν.origin, _pushfwd_preimage(ν, y))
+end
 
 # Pushed-forward root measures have the kind of the root they push forward
 # (see `_root_kind`): injective maps keep atomic roots atomic, continuous
@@ -500,8 +559,18 @@ rand_impl(ctx::_DrawSource, ν::PushforwardMeasure) = _pushfwd_draw(ctx, ν.orig
 
 # Transformed draws have the precision of the context, transformed atoms
 # stay exact:
-@inline _pushfwd_draw(ctx::GenContext, ::Any, y) = convert_realtype(get_precision(ctx), y)
-@inline _pushfwd_draw(::GenContext, ::Dirac, y) = y
+@inline function _pushfwd_draw(ctx::GenContext, origin, y)
+    μ, _ = _pwr_unwrap(origin)
+    if μ isa ProductMeasure{<:AbstractArray}
+        _atomic_draw(eltype(marginals(μ))) && return y
+    elseif μ isa ProductMeasure{<:Tuple}
+        any(m -> _atomic_draw(typeof(m)), marginals(μ)) && return y
+    elseif _atomic_draw(typeof(μ))
+        return y
+    end
+    return convert_realtype(get_precision(ctx), y)
+end
+@inline _atomic_draw(::Type{M}) where {M} = M <: Union{Dirac,Counting}
 @inline _pushfwd_draw(::_TypedDraw, ::Any, y) = y
 
 # Batches of pushforwards apply the function to the variates of a batch of
@@ -548,9 +617,9 @@ scalars). Without it, the size is that of `μ` for
 `Base.BroadcastFunction`s, follows from the type `f` returns for variates
 of the variate rank (or static size) of `μ`, or else is learned from `f`
 applied to a test value of `μ` (see [`testvalue`](@ref)) when an
-operation needs it (batched kernels, streams). `f` is never evaluated at
-construction, so `μ` needs no random variates unless the size must be
-learned.
+operation needs it (batched kernels, streams). Construction does not call
+`f` to infer the size. It does map point masses immediately, so
+`pushfwd(f, Dirac(x))` returns `Dirac(f(x))`.
 
 The pushforward under a composition `g ∘ h` is
 `pushfwd(g, pushfwd(h, μ))`.

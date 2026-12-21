@@ -4,8 +4,9 @@ using MeasureBase
 using MeasureBase: StdNormal, Half, logdensities
 using MeasureBase: pushfwd, superpose, productmeasure, PushfwdRootMeasure
 import MeasureBase
-using Distributions: Normal, Poisson, Binomial, Beta, Dirichlet, MvNormal, logpdf, pdf
+using Distributions: Normal, Poisson, Binomial, Beta, Dirichlet, MvNormal, DiscreteNonParametric, logpdf, pdf
 using AffineMaps: Mul, Add
+using Random: Xoshiro
 using InverseFunctions: InverseFunctions, setinverse
 using IntervalSets
 using LinearAlgebra: I
@@ -75,15 +76,34 @@ MeasureBase.logdensity_rel_def(r::_TiltedReference{0}, m::_QuadraticTilt, x) =
             @test logdensity_rel(p2, p3, y) ≈ logpdf(Normal(0, 2), y) - logpdf(Normal(0, 3), y)
             @test logdensity_rel(p2, StdNormal(), y) ≈ logpdf(Normal(0, 2), y) - logpdf(Normal(), y)
         end
+        u = pushfwd(Mul(2.0), StdUniform(), PushfwdRootMeasure())
+        @test logdensity_rel(u, Lebesgue(), 0.5) ≈ -log(2)
+        @test logdensity_rel(u, Lebesgue(), 3.0) == -Inf
+        @test logdensity_rel(p2, u, 3.0) == Inf
+        @test isnan(logdensity_rel(u, u, 3.0))
+        adapted = pushfwd(Mul(2.0), StdUniform())
+        @test isnan(logdensity_rel(adapted, u, 3.0))
+        @test isnan(logdensity_rel(u^2, adapted^2, [1.0, 3.0]))
+        @test logdensity_rel(2 * mintegrate_exp(abs2, u), p2, 3.0) == -Inf
+        mixed = productmeasure([u, p2])
+        @test logdensity_rel(mixed, p2^2, [3.0, 0.5]) == -Inf
+        @test logdensity_rel(mixed, p2^2, [0.5, 3.0]) ≈ -logpdf(Normal(), 0.25)
     end
 
     @testset "pushed custom references relative to Lebesgue" begin
         p = pushfwd(Mul(2.0), _TiltedReference{0}(1.0))
         @test logdensity_rel(p, Lebesgue(), 2.0) ≈ 1 - log(2)
         @test logdensity_rel(Lebesgue(), p, 2.0) ≈ log(2) - 1
+        xs = [0.6, 1.3]
+        expected = sum(xs) / 2 - 2log(2)
+        @test logdensity_rel(p^2, Lebesgue()^2, xs) ≈ expected
+        @test logdensity_rel(Lebesgue()^2, p^2, xs) ≈ -expected
         r = _TiltedReference{:public}(1.0)
         @test logdensity_rel(r, Lebesgue(), 1.0) == 1
         @test logdensity_rel(Lebesgue(), r, 1.0) == -1
+        @test @inferred(logdensity_rel(2 * r, Lebesgue(), 0.6)) ≈ log(2) + 0.6
+        @test logdensity_rel(2 * Lebesgue(), r, 0.6) ≈ log(2) - 0.6
+        @test logdensity_rel(mintegrate_exp(abs2, r), Lebesgue(), 0.6) ≈ 0.6^2 + 0.6
         public_ref = pushfwd(Mul(2.0), r)
         @test logdensity_rel(public_ref, Lebesgue(), 2.0) ≈ 1 - log(2)
         @test logdensity_rel(Lebesgue(), public_ref, 2.0) ≈ log(2) - 1
@@ -109,6 +129,8 @@ MeasureBase.logdensity_rel_def(r::_TiltedReference{0}, m::_QuadraticTilt, x) =
     @testset "powers of primitive roots" begin
         empty = Float64[]
         @test densityof(StdUniform()^0 + Dirac(empty), empty) ≈ 2
+        @test densityof(StdNormal()^0 + Dirac(empty), empty) ≈ 2
+        @test logdensity_rel(StdNormal()^0, StdNormal()^0, empty) == 0
         @test massof(restrict(>(0), StdNormal())^0) == 1
         zero_power = (0.0 * StdNormal())^(2, 0)
         @test massof(zero_power) == 1
@@ -123,6 +145,22 @@ MeasureBase.logdensity_rel_def(r::_TiltedReference{0}, m::_QuadraticTilt, x) =
         @test logdensity_rel(StdNormal()^2, P^2, [1.5, 2.0]) == Inf
         p2 = pushfwd(Mul(2.0), StdNormal(), PushfwdRootMeasure())
         @test logdensity_rel(p2^3, StdNormal()^3, x) ≈ sum(logpdf.(Normal(0, 2), x) .- logpdf.(Normal(), x))
+    end
+
+    @testset "support of flat powers of tuple products" begin
+        p = productmeasure((Dirac(1.0), StdNormal()))^2
+        q = productmeasure((Dirac(2.0), StdNormal()))^2
+        for (a, b, ratio) in ((1.0, 1.0, Inf), (2.0, 2.0, -Inf), (1.0, 2.0, NaN))
+            @test isequal(logdensity_rel(p, q, [a, 0.1, b, 0.2]), ratio)
+            @test isequal(logdensity_rel(p, q, [(a, 0.1), (b, 0.2)]), ratio)
+        end
+        u = productmeasure((StdUniform(), StdNormal()))^2
+        n = productmeasure((StdNormal(), StdNormal()))^2
+        @test logdensity_rel(u, n, [0.5, 0.1, 2.0, 0.2]) == -Inf
+        carried = pushfwd(Mul(2.0), StdUniform(), PushfwdRootMeasure())
+        p = productmeasure((site = carried, z = StdNormal()^2))^2
+        q = productmeasure((site = StdNormal(), z = StdNormal()^2))^2
+        @test logdensity_rel(p, q, [1.0, 0.1, 0.2, 3.0, 0.3, 0.4]) == -Inf
     end
 
     @testset "custom relative densities" begin
@@ -203,6 +241,35 @@ MeasureBase.logdensity_rel_def(r::_TiltedReference{0}, m::_QuadraticTilt, x) =
         p = pushfwd(Mul(0.3), P3)
         @test !insupportof(p, 0.9)
         @test densityof(p, 0.9) == 0
+
+        F = Base.BroadcastFunction(f)
+        pair = pushfwd(F, P^2)
+        v = F([3, 4])
+        w = [nextfloat(v[1]), v[2]]
+        ℓ = logpdf(Poisson(2.0), 3) + logpdf(Poisson(2.0), 4)
+        @test logdensityof(pair, v) ≈ ℓ
+        @test logdensities(pair, hcat(v, w)) ≈ [ℓ, -Inf]
+        @test logdensities(pair + StdNormal()^2, hcat(v, w)) ≈ [ℓ, sum(logpdf.(Normal(), w))]
+        counts = productmeasure(asmeasure.(Poisson.([2.0, 3.0])))
+        @test logdensities(pushfwd(F, counts), hcat(v, w)) ≈ [logdensityof(counts, [3, 4]), -Inf]
+        nested = pushfwd(F, (P^2)^2)
+        @test insupportof(nested, [v, v])
+        @test logdensity_rel(nested, nested, [v, v]) == 0
+        @test logdensityof(pushfwd(F, productmeasure((P, P))), Tuple(v)) ≈ ℓ
+        @test rand(Xoshiro(42), Float32, pushfwd(f, Counting(3:3))) == f(3)
+        @test rand(Xoshiro(42), Float32, pushfwd(F, Counting(3:3)^2)) == F([3, 3])
+        for origin in (counts, productmeasure((P, P)))
+            q = pushfwd(F, origin)
+            @test isfinite(logdensityof(q, rand(Xoshiro(42), Float32, q)))
+        end
+
+        atoms = asmeasure(DiscreteNonParametric([0.1, 0.2], [0.2, 0.8]))
+        a = exp(0.1)
+        image = pushfwd(exp, atoms)
+        @test logdensityof(image, a) ≈ log(0.2)
+        @test logdensities(image + StdNormal(), [a, nextfloat(a)]) ≈ [log(0.2), logpdf(Normal(), nextfloat(a))]
+        @test logdensities(pushfwd(exp, Counting(0.2:-0.1:0.1)), [a, nextfloat(a)]) == [0, -Inf]
+
         pp = pushfwd(Mul(2.0), P)
         @test logdensityof(pp, 2.0) ≈ logpdf(Poisson(2.0), 1)
         @test logdensityof(pp, 3.0) == -Inf

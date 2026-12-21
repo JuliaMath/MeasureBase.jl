@@ -89,6 +89,22 @@ export mcombine
     _generic_mcombine_impl_stage1(f_c, α, β)
 end
 
+@inline function mcombine(::typeof(merge), α::AbstractMeasure, β::AbstractMeasure)
+    _check_merge_names(_merge_names(α), _merge_names(β))
+    _generic_mcombine_impl_stage1(merge, α, β)
+end
+
+# Named products can simplify to weighted measures or point masses. Only
+# inspect declared names here, since bind kernels can depend on the draw.
+_merge_names(::Any) = ()
+_merge_names(x::NamedTuple) = keys(x)
+_merge_names(μ::Dirac) = _merge_names(μ.x)
+_merge_names(μ::AbstractProductMeasure) = _merge_names(marginals(μ))
+_merge_names(μ::AbstractWeightedMeasure) = _merge_names(basemeasure(μ))
+function _check_merge_names(a, b)
+    any(in(b), a) && _throw_overlapping_names(intersect(a, b))
+end
+
 @inline _generic_mcombine_impl_stage1(f_c::typeof(firstarg), α::AbstractMeasure, β::AbstractMeasure) =
     _projection(f_c, α, β, α, massof(β))
 @inline _generic_mcombine_impl_stage1(f_c::typeof(secondarg), α::AbstractMeasure, β::AbstractMeasure) =
@@ -121,8 +137,7 @@ function _mcombine_product_shortcut(::typeof(vcat), ma::AbstractVector{T}, mb::A
         _generic_mcombine_impl_stage2(vcat, α, β)
     end
 end
-function _mcombine_product_shortcut(::typeof(merge), ma::NamedTuple{na}, mb::NamedTuple{nb}, α, β) where {na,nb}
-    isempty(intersect(na, nb)) || _throw_overlapping_names(intersect(na, nb))
+function _mcombine_product_shortcut(::typeof(merge), ma::NamedTuple, mb::NamedTuple, α, β)
     productmeasure(merge(ma, mb))
 end
 @noinline _throw_overlapping_names(names) =
@@ -142,6 +157,10 @@ end
     Dirac(f_c(α.x, β.x))
 end
 
+@inline function _generic_mcombine_impl_stage2(::typeof(vcat), α::_FlatDirac, β::_FlatDirac)
+    Dirac(_vcat_streams(α.x, β.x))
+end
+
 
 """
     struct CombinedMeasure <: AbstractMeasure
@@ -156,6 +175,8 @@ struct CombinedMeasure{FC,MA<:AbstractMeasure,MB<:AbstractMeasure} <: AbstractMe
     α::MA
     β::MB
 end
+
+_merge_names(μ::CombinedMeasure{typeof(merge)}) = (_merge_names(μ.α)..., _merge_names(μ.β)...)
 
 
 """
@@ -353,25 +374,48 @@ function logdensityof_with_rest(μ::CombinedMeasure{typeof(merge)}, x::NamedTupl
 end
 
 
-rand_impl(ctx::_DrawSource, μ::CombinedMeasure) = _combine_variates(μ.f_c, _draw_component(ctx, μ.α), _draw_component(ctx, μ.β))
+function rand_impl(ctx::_DrawSource, μ::CombinedMeasure)
+    a = _draw_component(ctx, μ.α)
+    b = _draw_component(ctx, μ.β)
+    _combine_draws(ctx, μ.f_c, combinedmeasures(μ), a, b)
+end
+
+@inline _combine_draws(ctx, f_c, components, a, b) = _combine_variates(f_c, a, b)
+@inline _combine_draws(ctx, ::typeof(vcat), components, a, b) =
+    _vcat_streams_as(ctx, (_flat_stream(a), _flat_stream(b)), components)
 
 # Variates of vcat-combined measures are flat streams, nested variates of
 # the components (e.g. of powers of measures with value-dependent sizes)
 # are flattened:
 @inline _combine_variates(f_c, a, b) = f_c(a, b)
-@inline _combine_variates(::typeof(vcat), a, b) = vcat(_flat_stream(a), _flat_stream(b))
+@inline function _combine_variates(::typeof(merge), a::NamedTuple, b::NamedTuple)
+    _check_merge_names(keys(a), keys(b))
+    merge(a, b)
+end
+@inline _combine_variates(::typeof(vcat), a, b) = _vcat_streams(_flat_stream(a), _flat_stream(b))
+
+# A flat stream needs one element type. Widen it if ordinary promotion
+# would move an atom outside its support.
+@inline _vcat_streams(xs...) = _vcat_streams_as(nothing, xs, map(_ -> nothing, xs))
+@inline function _vcat_streams_as(ctx, xs, components, ::Type{T} = promote_type(map(eltype, xs)...)) where {T}
+    ys = _try_promote_draws(ctx, T, xs, components)
+    isnothing(ys) || return vcat(ys...)
+    _draw_numbertype(T) <: Union{Float16,Float32} && return _vcat_streams_as(ctx, xs, components, promote_type(T, Float64))
+    throw(ArgumentError("Cannot represent these variates exactly in a flat stream"))
+end
+
 @inline _flat_stream(x::Number) = x
 @inline _flat_stream(x::AbstractArray{<:Number}) = vec(x)
 @inline _flat_stream(x::AbstractArray) = _flat_stream_nested(x, _flat_storage(x))
 @inline _flat_stream_nested(::AbstractArray, x_flat::AbstractArray) = vec(x_flat)
 _flat_stream_nested(x::AbstractArray, ::Any) = reduce(vcat, [_flat_stream(xi) for xi in x])
-@inline _flat_stream(x::Union{Tuple,NamedTuple}) = reduce(vcat, map(_flat_stream, values(x)))
+@inline _flat_stream(x::Union{Tuple,NamedTuple}) = _vcat_streams(map(_flat_stream, values(x))...)
 
 batched_rand_impl(ctx::GenContext, μ::CombinedMeasure, sz::SizeLike) = _batched_rand_pointwise(ctx, μ, sz)
 
 # Batches of merge-combined measures merge the named tuples of batches:
 function batched_rand_impl(ctx::GenContext, μ::CombinedMeasure{typeof(merge)}, sz::SizeLike)
-    merge(batched_rand_impl(ctx, μ.α, sz), batched_rand_impl(ctx, μ.β, sz))
+    _combine_variates(merge, batched_rand_impl(ctx, μ.α, sz), batched_rand_impl(ctx, μ.β, sz))
 end
 
 # Batches of vcat-combined measures are concatenated along the streams:
@@ -381,7 +425,7 @@ end
 function _combined_batched_rand(ctx::GenContext, μ::CombinedMeasure, sz::SizeLike, ::True)
     A = _as_stream_batch(batched_rand_impl(ctx, μ.α, sz), μ.α)
     B = _as_stream_batch(batched_rand_impl(ctx, μ.β, sz), μ.β)
-    return vcat(A, B)
+    return _vcat_streams_as(ctx, (A, B), combinedmeasures(μ))
 end
 _combined_batched_rand(ctx::GenContext, μ::CombinedMeasure, sz::SizeLike, ::False) = _batched_rand_pointwise(ctx, μ, sz)
 
@@ -496,7 +540,7 @@ end
 function _combined_batch_from_std_with_rest(::Type{S}, μ::CombinedMeasure, Z::AbstractArray, ::True) where {S}
     A, Z2 = batched_transport_from_std_with_rest(S, μ.α, Z, ())
     B, Z_rest = batched_transport_from_std_with_rest(S, μ.β, Z2, ())
-    return vcat(_as_stream_batch(A, μ.α), _as_stream_batch(B, μ.β)), Z_rest
+    return _vcat_streams(_as_stream_batch(A, μ.α), _as_stream_batch(B, μ.β)), Z_rest
 end
 # Components without fixed variate sizes are consumed stream by stream:
 function _combined_batch_from_std_with_rest(::Type{S}, μ::CombinedMeasure, Z::AbstractArray, ::False) where {S}

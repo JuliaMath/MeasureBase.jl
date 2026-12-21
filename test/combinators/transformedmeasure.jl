@@ -6,6 +6,7 @@ using MeasureBase: pushfwd, PushforwardMeasure
 using MeasureBase: transport_to, unsafe_logdensityof
 using MeasureBase: productmeasure, mbind, superpose
 import AffineMaps
+import Distributions
 import Zygote
 using InverseFunctions: inverse
 using ChangesOfVariables: with_logabsdet_jacobian
@@ -103,6 +104,11 @@ using IrrationalConstants: loghalf
     @test_throws ArgumentError Half(StdExponential())
     @test_throws ArgumentError Half(StdUniform())
     @test_throws ArgumentError Half(StdNormal()^3)
+    @test_throws ArgumentError Half(μ)
+    @test_throws ArgumentError half(asmeasure(Distributions.Exponential()))
+    @test_throws ArgumentError Half(asmeasure(Distributions.Normal(1.0, 1.0)))
+    @test_throws ArgumentError Half(asmeasure(Distributions.Uniform()))
+    @test smf(Half(asmeasure(Distributions.Uniform(-1.0, 1.0))), Inf) == 1
 
     # The fold would double the mass of atoms at zero, parents with atoms
     # are refused, continuous mixtures fold:
@@ -275,10 +281,17 @@ MeasureBase.localmeasure(::_LocalSpikeAndSlab, x) = x < 0 ? 2 * Dirac(-1.0) : 3 
     carried = pushfwd(scale, μ, PushfwdRootMeasure(); varsize = ())
     @test logdensities(adapted, [2.0, -4.0, -8.0]) ≈ [log(2), log(3 / 2), -Inf]
     @test densityof(carried, -4.0) ≈ 3
+    # The local slab is Lebesgue, but contributes only on the original support.
+    n = StdNormal()
+    @test logdensityof(μ + n, 4.0) ≈ logdensityof(n, 4.0)
+    @test logdensityof(localmeasure(adapted + n, -8.0), -8.0) ≈ logdensityof(n, -8.0)
+    @test logdensities(adapted + n, [2.0, -4.0, -8.0]) ≈
+        [log(2), log(3 / 2 + densityof(n, -4.0)), logdensityof(n, -8.0)]
     for p in (adapted, carried)
         @test density_rel(p, Dirac(2.0), 2.0) ≈ 2
         @test density_rel(Lebesgue(), p, -4.0) ≈ 2 / 3
         @test logdensity_rel(p, Lebesgue(), -8.0) == -Inf
+        @test logdensity_rel(p^2, Lebesgue()^2, [-2.0, -4.0]) ≈ 2log(3 / 2)
     end
 
     # For B | A=a ~ Normal(a, 1), the log ratio to independent standard
@@ -286,8 +299,12 @@ MeasureBase.localmeasure(::_LocalSpikeAndSlab, x) = x < 0 ? 2 * Dirac(-1.0) : 3 
     joint = mbind(a -> pushfwd(AffineMaps.Add(a), StdNormal()), StdNormal(), vcat)
     independent = mcombine(vcat, StdNormal(), StdNormal())
     f = Base.BroadcastFunction(exp)
+    bounded = mbind(a -> pushfwd(AffineMaps.Add(a), StdNormal()), StdUniform(), vcat)
+    outside = [1.5, 2.0]
+    @test logdensity_rel(bounded, independent, outside) == -Inf
     for style in (AdaptRootMeasure(), PushfwdRootMeasure())
         @test logdensity_rel(pushfwd(f, joint, style), pushfwd(f, independent, style), exp.([1.0, 2.0])) ≈ 1.5
+        @test logdensity_rel(pushfwd(f, bounded, style), pushfwd(f, independent, style), exp.(outside)) == -Inf
     end
     standard = StdNormal()^2
     t = transport_to(standard, joint)

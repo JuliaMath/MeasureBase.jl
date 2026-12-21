@@ -7,7 +7,7 @@ using Distributions: Distributions, Poisson, MvNormal, Dirichlet, Normal, pdf, l
 using StaticArrays: SVector
 using MeasureBase.HeterogeneousComputing: AbstractComputeUnit
 using JLArrays: JLArray, JLBackend
-using Random: Xoshiro
+using Random: Random, Xoshiro
 
 include(joinpath(@__DIR__, "..", "testutils.jl"))
 
@@ -17,6 +17,11 @@ struct _MassProbeAtom <: AbstractMeasure
 end
 MeasureBase.massof(m::_MassProbeAtom) = (m.calls[] += 1; 1)
 MeasureBase.rand_impl(ctx::GenContext, m::_MassProbeAtom) = m.atom
+
+struct _EndpointRNG <: Random.AbstractRNG
+    u::Float64
+end
+Random.rand(rng::_EndpointRNG, ::Random.SamplerTrivial{Random.CloseOpen01{Float64}}) = rng.u
 
 @testset "superpose.jl" begin
     μ = Dirac(0)
@@ -88,6 +93,11 @@ MeasureBase.rand_impl(ctx::GenContext, m::_MassProbeAtom) = m.atom
         b = SuperpositionMeasure((StdNormal(), StdNormal()))
         @test logdensity_rel(a, b, 0.3) ≈ log(5 / 2)
     end
+    # Deferred support must resolve before combining component ratios.
+    let a = mcombine(vcat, StdUniform(), N), x = [2.0, 0.0]
+        @test isnan(logdensity_rel(superpose((a, a)), a, x))
+        @test logdensity_rel(a + mcombine(vcat, N, N), a, x) == Inf
+    end
 
     # For singleton measure types equal measures combine into weighted measures:
     s2 = StdNormal() + StdNormal()
@@ -105,6 +115,8 @@ end
     end
     @test @inferred(MeasureBase.batched_rand_impl(GenContext{Float32}(Xoshiro(1)), s, (4,))) isa Vector{Float64}
     @test @inferred(rand(Xoshiro(1), s)) isa Float64
+    weighted = superpose(0.5 * StdNormal(), 0.5 * Dirac(0.0))
+    @test @inferred(rand(Xoshiro(1), weighted)) isa Float64
     @test rand(superpose(StdNormal(), Dirac(0))^4) isa Vector{Float64}
     @test eltype(rand(superpose(asmeasure(Poisson(2.0)), Dirac(0.5))^4)) == Float64
     for m in (Dirac(2^24 + 1) + Dirac(0.5f0), Dirac(1//3) + Dirac(0.5))
@@ -125,6 +137,18 @@ end
     end
     @test_throws ArgumentError rand(0 * Dirac(1) + 0 * Dirac(2))
     @test_throws ArgumentError rand(Counting() + Dirac(2))
+
+    unused = mcombine(vcat, Dirac(Int64(2)^53 + 1), StdNormal())
+    supported = superpose(Dirac([1.0, 2.0]), 0.0 * unused)
+    @test all(==([1.0, 2.0]), rand(Xoshiro(42), supported^2))
+
+    # Both uniform grids, [0,1) and (0,1], must skip zero-mass atoms.
+    cs = (0.0 * Dirac(1), 1.0 * Dirac(2), 0.0 * Dirac(3))
+    for u in (0.0, 1.0), components in (cs, collect(cs), AbstractMeasure[cs...])
+        m = superpose(components)
+        @test rand(_EndpointRNG(u), m) == 2
+        @test rand(_EndpointRNG(u), m^2) == [2, 2]
+    end
 
     calls = Ref(0)
     probed = SuperpositionMeasure([_MassProbeAtom(1, calls), _MassProbeAtom(2, calls)])

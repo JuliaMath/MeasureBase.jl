@@ -87,6 +87,12 @@ using AffineMaps: Mul
         pm = mcombine(merge, productmeasure((a = StdNormal(),)), productmeasure((b = StdUniform(),)))
         @test logdensityof(pm, (a = 0.3, b = 0.5)) ≈ logdensityof(StdNormal(), 0.3)
         @test_throws ArgumentError mcombine(merge, productmeasure((a = StdNormal(), b = StdNormal())), productmeasure((b = StdUniform(),)))
+        point = productmeasure((a = Dirac(1),))
+        @test_throws ArgumentError mcombine(merge, point, productmeasure((a = Dirac(2),)))
+        @test_throws ArgumentError mcombine(merge, 2 * productmeasure((a = StdNormal(),)), point)
+        @test mcombine(merge, point, Dirac((b = 2,))) == Dirac((a = 1, b = 2))
+        dependent = mbind(a -> Dirac((a = a.a,)), productmeasure((a = StdNormal(),)), merge)
+        @test_throws ArgumentError rand(stblrng(), dependent)
     end
 
     @testset "batched densities of merge combinations" begin
@@ -98,6 +104,21 @@ using AffineMaps: Mul
             xs = [rand(stblrng(), M) for _ in 1:4]
             @test logdensities(M, StructArray(xs)) ≈ logdensityof.(Ref(M), xs)
         end
+    end
+
+    @testset "exact atoms in flat streams" begin
+        atom = 2^24 + 1
+        line = mcombine(vcat, Dirac(atom), StdNormal())
+        x = rand(stblrng(), Float32, line)
+        @test x[1] == atom && isfinite(logdensityof(line, x))
+        for μ in (line, mcombine(vcat, productmeasure((Dirac(atom), StdNormal())), StdNormal()))
+            X = rand(stblrng(), Float32, μ^3)
+            @test all(x -> x[1] == atom, X) && isfinite(logdensityof(μ^3, X))
+        end
+        conditional = mbind(_ -> Dirac(atom), StdNormal(), vcat)
+        @test last(rand(stblrng(), Float32, conditional)) == atom
+        @test mcombine(vcat, Dirac(atom), Dirac(0.5f0)) == Dirac([atom, 0.5])
+        @test_throws ArgumentError rand(stblrng(), mcombine(vcat, Dirac(Int64(2)^53 + 1), StdNormal()))
     end
 
     @testset "nested vcat combinations" begin

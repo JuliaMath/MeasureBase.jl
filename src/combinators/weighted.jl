@@ -86,6 +86,7 @@ end
 Base.:*(m::AbstractMeasure, k::Number) = k * m
 
 insupportof(μ::WeightedMeasure, x) = insupportof(μ.base, x)
+@inline _relative_support(μ::AbstractWeightedMeasure, x) = _relative_support(basemeasure(μ), x)
 
 # The Stieltjes measure function scales with the weight:
 smf(μ::AbstractWeightedMeasure, x) = _scaled_smf(exp(_logweight(μ)), smf(basemeasure(μ), x))

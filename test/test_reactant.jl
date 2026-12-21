@@ -185,6 +185,9 @@ _plain(x::Number) = Float64(x)
 
     @testset "transport of powers and products" begin
         test_traced(x -> transport_to(StdNormal()^10, StdUniform()^10)(x), rand(10))
+        p = Float16[0.01, 0.25, 0.5, 0.75, 0.99]
+        z = test_traced(x -> transport_to(StdNormal()^5, StdUniform()^5)(x), p)
+        @test iszero(Array(z)[3]) && eltype(z) == eltype(p)
         test_traced(x -> transport_to(StdExponential()^10, StdNormal()^10)(x), x)
         test_traced(x -> transport_to(StdLogistic()^10, StdExponential()^10)(x), rand(10))
         test_traced(x -> transport_to(StdNormal()^6, (StdUniform()^2)^3)(x), rand(2, 3))
@@ -405,6 +408,18 @@ _plain(x::Number) = Float64(x)
         b = @jit (c -> MeasureBase.batched_rand_impl(c, asmeasure(Bernoulli(0.3)), (2000,)))(ctx)
         @test Reactant.unwrapped_eltype(b) == Bool && isapprox(count(Array(b)) / 2000, 0.3, atol = 0.05)
         @test Reactant.unwrapped_eltype(@jit (c -> rand(c, asmeasure(Bernoulli(0.3))))(ctx)) == Bool
+        # Flat streams preserve atoms without branching on traced values.
+        for atom in (5, 2^24 + 1)
+            point = Array(@jit (c -> rand(c, mcombine(vcat, Dirac(atom), StdNormal())))(ctx))
+            @test first(point) == atom
+        end
+        for m in (asmeasure(Bernoulli(0.5)), asmeasure(Poisson(2.0))^2, Counting(1:10))
+            line = mcombine(vcat, m, StdNormal())
+            batch = Array(@jit (c -> batched_rand_impl(c, line, (8,)))(ctx))
+            @test eltype(batch) == Float32 && all(isfinite, logdensities(line, batch))
+        end
+        bnd = mbind(Returns(asmeasure(Poisson(2.0))), StdNormal(), vcat)
+        @test isfinite(logdensityof(bnd, Array(@jit (c -> rand(c, bnd))(ctx))))
         # One quarter of the random bit patterns need rejection for this range.
         # Reducing every pattern modulo its length would give 3/4 instead of 2/3.
         large_range = Counting(1:(Int64(3) << 61))

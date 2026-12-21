@@ -148,8 +148,48 @@ isdefined(@__MODULE__, :pmf_pvalue) || include("pmf_checks.jl")
         end
     end
 
+    @testset "StructArrays of wrapped distributions" begin
+        @test rand(jlctx(Float16, 42), asmeasure(Poisson{Int}(0))) == 0
+        # A shallow StructArray stores distributions in its object column.
+        coins = productmeasure(StructArray(asmeasure.(Bernoulli.([8191//8192, 0//1]))))
+        counts = productmeasure(StructArray(asmeasure.(Poisson{Int}.([0, 10]))))
+        for move in (identity, Base.Fix1(Adapt.adapt, jlunit))
+            b = batched_rand_impl(jlctx(Float16, 42), move(coins), (8192,))
+            @test all(Array(b) .== [true, false])
+            x = rand(jlctx(Float32, 42), move(counts))
+            @test x isa JLArray{Int,1} && first(Array(x)) == 0
+        end
+    end
+
+    @testset "Bernoulli products on device arrays" begin
+        probs = [1.0 0.0; 1.0 1.0]
+        p = productmeasure(asmeasure.(Bernoulli.(probs)))
+        for m in (p, Adapt.adapt(jlunit, p))
+            ctx = jlctx(Float16, 42)
+            x = rand(ctx, m)
+            @test x isa JLArray{Bool,2} && Array(x) == probs
+            X = batched_rand_impl(ctx, m, (4096,))
+            @test X isa JLArray{Bool,3} && size(X) == (2, 2, 4096)
+            @test all(Array(X) .== probs)
+        end
+        ps = MeasureBase.SVector(0.0, 1.0)
+        xs = rand(jlctx(Float32, 42), productmeasure(asmeasure.(Bernoulli.(ps))))
+        @test xs isa JLArray{Bool,1} && Array(xs) == ps
+        x0 = rand(jlctx(Float32, 42), productmeasure(fill(asmeasure(Bernoulli(1.0)))))
+        @test x0 isa JLArray{Bool,0} && only(Array(x0))
+    end
+
     @testset "Poisson variates on device arrays" begin
         n = 100_000
+        # A failed envelope would hang the rejection loop. Check one round.
+        for λ in (10, 1000)
+            _, accepted = Ext._ptrs_round(jlctx(Float16, 42), Float16(λ), (1024,))
+            @test count(Array(accepted)) > 512
+        end
+        λ16 = Float16(2.3)
+        x16 = rand(jlctx(Float16, 42), asmeasure(Poisson(λ16))^n)
+        @test pmf_pvalue(Array(x16), Poisson(Float64(λ16))) > 1e-8
+
         for T in (Float32, Float64), λ in (2.3, 47.5)
             m, d = asmeasure(Poisson(λ)), Poisson(Float64(T(λ)))
             x = batched_rand_impl(jlctx(T, 5), m, (n,))

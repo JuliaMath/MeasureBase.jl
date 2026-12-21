@@ -89,6 +89,10 @@ import Distributions
 
     @testset "device arrays" begin
         JLArrays.allowscalar(false)
+        p = productmeasure((StdUniform(), StdNormal()^2))^2
+        q = productmeasure((StdNormal(), StdNormal()^2))^2
+        x = JLArray([0.25, 0.1, 0.2, 0.75, 0.3, 0.4])
+        @test logdensity_rel(p, q, x) ≈ log(2π) + 0.3125
         P = productmeasure([pushfwd(Mul(s), StdNormal()) for s in (1.0, 2.0, 3.0)])
         Pj = adapt(JLArray, P)
         @test marginals(Pj) isa StructArray

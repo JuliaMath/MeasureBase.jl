@@ -265,8 +265,9 @@ have neither a standard transport nor such a sampler, e.g. wrapped
 binomial distributions, draw for host contexts only and throw an
 `ArgumentError` for others.
 
-These samplers compute in the precision of the context, so they resolve
-probabilities as far as its uniform variates do. In `Float32` contexts
+These samplers use the context precision for their parameters. In a
+`Float16` context the Poisson sampler uses `Float32` uniforms and
+arithmetic to resolve the tails and avoid overflow. In `Float32` contexts
 Poisson rates are limited to `2^24 - 2^16`, and the distribution function
 of the variates is accurate to about `1e-7`. Host contexts draw with the
 samplers of Distributions.
@@ -280,6 +281,9 @@ to the caller, since the same key always yields the same draws.
 Floating-point variates have the precision of the context, also through
 transformations and combinators. Point masses generate their atom
 exactly, and integer variates (e.g. of counting measures) stay integers.
+Flat streams from `vcat` need a common element type. For example, a
+`Float32` draw combined with the atom `2^24 + 1` uses `Float64`.
+If the stream cannot preserve the atom, the draw throws an `ArgumentError`.
 On the host, batches of point masses with numeric atoms are
 `FillArrays.Fill`s (static arrays for static sizes), from `rand` and from
 transports alike, so constant components of struct array batches are
@@ -336,7 +340,8 @@ directions when differentiating floating counts at zero probabilities.
   origin for `Base.BroadcastFunction`s, or follows from the type `f`
   returns for variates of the variate rank (or static size) of the origin.
   Otherwise it is learned from `f` applied to a test value of `μ` when an
-  operation needs it. `f` is never evaluated at construction.
+  operation needs it. Point masses map immediately, so
+  `pushfwd(f, Dirac(x))` returns `Dirac(f(x))`.
 - `weightedmeasure`, `superpose`, `restrict`, `mintegrate`,
   `mintegrate_exp`, `half`.
 - `truncate(μ, a..b)` for measures with scalar variates and a Stieltjes

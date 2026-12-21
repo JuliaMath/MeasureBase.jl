@@ -31,8 +31,8 @@ _atom_free(μ::SuperpositionMeasure) = all(_atom_free, μ.components)
 # Whether a measure is symmetric about zero, `nothing` if not known:
 _symmetric_about_zero(::Any) = nothing
 _symmetric_about_zero(::Union{StdNormal,StdLogistic}) = static(true)
-_symmetric_about_zero(::Union{StdExponential,StdUniform}) = static(false)
-_symmetric_about_zero(μ::WeightedMeasure) = _symmetric_about_zero(μ.base)
+_symmetric_about_zero(::Union{StdExponential,StdUniform,Half}) = static(false)
+_symmetric_about_zero(μ::AbstractWeightedMeasure) = _symmetric_about_zero(basemeasure(μ))
 
 @inline mspace_elsize(μ::Half) = mspace_elsize(μ.parent)
 @inline mspace_flatsize(μ::Half) = mspace_flatsize(μ.parent)

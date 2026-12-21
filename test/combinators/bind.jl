@@ -212,6 +212,13 @@ MeasureBase.tpmeasure_split_combined(::_SwapCombine, α::AbstractMeasure, ba::Tu
         @test logdensityof(productmeasure(fill(bt, 3)), X) ≈ ref
         @test logdensities(bt, X) ≈ [joint_ld(x...) for x in X]
         @test logdensities(bt, (0.1, 0.4)) ≈ joint_ld(0.1, 0.4)
+        @test_throws ArgumentError logdensities(bt, ([0.0], [0.0, 1.0]))
+        @test_throws ArgumentError logdensities(bt, ([0.0, 1.0], [0.0]))
+        @test_throws ArgumentError logdensities(mbind(Returns(StdNormal()), StdNormal()^2, tuple), (zeros(3, 2), zeros(2)))
+        bv = mbind(Returns(StdNormal()^2), StdNormal(), tuple)
+        @test logdensities(bv, (zeros(3), zeros(2, 3))) ≈ fill(3 * ℓN(0.0), 3)
+        bn = mbind(Returns(productmeasure((b = StdNormal(),))), StdNormal(), tuple)
+        @test_throws ArgumentError logdensities(bn, (zeros(2), (b = zeros(3),)))
         @test logdensityof((bt^3)^2, rand(stblrng(), (bt^3)^2)) isa Real
         @test logdensities(mbind(k, StdExponential(), tuple), ([0.5, -1.0], [0.2, 0.3])) ≈ [-0.5 + ℓN(-0.3), -Inf]
 
@@ -252,6 +259,17 @@ MeasureBase.tpmeasure_split_combined(::_SwapCombine, α::AbstractMeasure, ba::Tu
         end
         bv2 = mbind(k(2.0), StdNormal(), vcat)
         @test logdensity_rel(mcombine(vcat, bv, StdNormal()), mcombine(vcat, bv2, StdNormal()), [0.3, 1.0, 0.1]) ≈ ℓ1 - ℓ2
+    end
+
+    @testset "conditional exclusion at a singular primary" begin
+        singular = mintegrate_exp(x -> -log(abs(x)) / 2, StdUniform())
+        b = mbind(Returns(StdUniform()), singular, tuple)
+        @test logdensityof(b, (0.0, 2.0)) == -Inf
+        @test logdensityof(b, (0.0, 0.5)) == Inf
+        stream = mcombine(vcat, mbind(Returns(StdUniform()), singular, vcat), StdNormal())
+        @test logdensityof(stream, [0.0, 2.0, 0.0]) == -Inf
+        named = mbind(Returns(productmeasure((b = StdUniform(),))), productmeasure((a = singular,)), merge)
+        @test logdensityof(mcombine(merge, named, productmeasure((c = StdNormal(),))), (a = 0.0, b = 2.0, c = 0.0)) == -Inf
     end
 
     @testset "densities outside of the primary support" begin

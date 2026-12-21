@@ -128,7 +128,14 @@ end
 # roots, in log space: each component contributes its own density, divided
 # by the density of the join relative to its own root. Components with
 # equal roots add their densities:
-logdensity_def(s::SuperpositionMeasure, x) = _superpos_logd(values(s.components), basemeasure(s), x)
+function logdensity_def(s::SuperpositionMeasure, x)
+    cs = values(s.components)
+    roots = map(c -> rootmeasure(localmeasure(c, x)), cs)
+    return _superpos_logd(cs, _measure_join(roots), x)
+end
+
+# Localize only the roots. Each component must check its original support.
+unsafe_logdensityof(s::SuperpositionMeasure, x) = logdensity_def(s, x)
 
 # When the roots agree, the batched component densities already have the
 # same reference measure. Keep the pointwise join for the other cases.
@@ -164,7 +171,7 @@ end
 function _superpos_logdensity_rel(s::SuperpositionMeasure, β, x)
     cs = values(s.components)
     ds = map(cs) do μ
-        _masked_logd(logdensity_rel(μ, β, x), insupportof(μ, x))
+        _masked_logd(logdensity_rel(μ, β, x), _relative_support(μ, x))
     end
     _logsumexp_components(ds)
 end
@@ -187,8 +194,15 @@ end
 
 basemeasure(μ::SuperpositionMeasure) = _measure_join(map(rootmeasure, values(μ.components)))
 
-# Superpositions of the local measures of the components (e.g. of binds):
-localmeasure(μ::SuperpositionMeasure{<:Union{Tuple,NamedTuple}}, x) = SuperpositionMeasure(map(Base.Fix2(localmeasure, x), μ.components))
+# Another component may support x even where the local representative of
+# this component extends beyond its support.
+function localmeasure(μ::SuperpositionMeasure, x)
+    cs = map(μ.components) do c
+        m = localmeasure(c, x)
+        m === c ? c : restrict(Base.Fix1(_relative_support, c), m)
+    end
+    return SuperpositionMeasure(cs)
+end
 
 # Preserve each component's mixing weight while sampling its normalized law.
 _normalized_sampling_base(μ::SuperpositionMeasure) = SuperpositionMeasure(map(_normalized_mixture_component, μ.components))
@@ -237,7 +251,8 @@ function _draw_selected_component(ctx, components, masses, total)
         selected isa Bool || throw(ArgumentError("A traced superposition draw requires a common variate shape"))
         selected && return _draw_component(ctx, c)
     end
-    return _draw_component(ctx, last(components))
+    # A uniform draw of one selects the last positive mass.
+    return _draw_component(ctx, components[findlast(>(0), masses)])
 end
 
 @inline _selection_uniform(ctx::GenContext) = rand(ctx)
@@ -257,7 +272,27 @@ function _superpose_batched_rand(ctx::GenContext, μ::SuperpositionMeasure, sz::
         return map(_ -> _draw_selected_component(ctx, components, masses, total), CartesianIndices(asnonstatic(sz)))
     end
     thresholds = _batch_mask(_rand_bulk(ctx, sz) .* total, k)
+    # A zero-mass component may have no representable draw. Traced masses
+    # stay in the branch-free selection below.
+    if mapreduce(m -> iszero(m) === true, |, masses)
+        raw = map(components, masses) do c, m
+            iszero(m) === true && return nothing
+            _component_draws(ctx, c, sz)
+        end
+        # Reuse a live draw and its measure to keep the tuple shape for inference.
+        i = findfirst(!isnothing, raw)
+        fallback = something(raw[i])
+        draws = map(x -> something(x, fallback), raw)
+        cs = map(raw, components) do x, c
+            isnothing(x) ? components[i] : c
+        end
+        return _select_component_draws(ctx, thresholds, cs, masses, draws)
+    end
     draws = map(c -> _component_draws(ctx, c, sz), components)
+    return _select_component_draws(ctx, thresholds, components, masses, draws)
+end
+
+@inline function _select_component_draws(ctx, thresholds, components, masses, draws)
     T = mapreduce(eltype, promote_type, draws)
     Xs = _promote_draws(ctx, T, draws, components)
     return _select_draws(thresholds, first(Xs), first(masses), _tail(masses), _tail(Xs))
@@ -276,23 +311,41 @@ _pwr_variate(::SuperpositionMeasure, X::AbstractArray{<:AbstractArray}) = X
 @inline _component_draws(ctx::GenContext, μ, ::Tuple{}) = rand_impl(ctx, μ)
 @inline _component_draws(ctx::GenContext, μ, sz::SizeLike) = batched_rand_impl(ctx, μ, sz)
 
-@inline function _promote_draws(ctx, ::Type{T}, draws, components) where {T}
+@inline function _try_promote_draws(ctx, ::Type{T}, draws, components) where {T}
     converted = map(X -> _convert_draws(T, X), draws)
-    all(map(_draws_preserved, components, draws, converted)) && return converted
+    all(map((c, x, y) -> _draws_preserved(ctx, c, x, y), components, draws, converted)) && return converted
+    return nothing
+end
+
+@inline function _promote_draws(ctx, ::Type{T}, draws, components) where {T}
+    converted = _try_promote_draws(ctx, T, draws, components)
+    isnothing(converted) || return converted
     _on_host(ctx) && return draws
     # A wider float can hold integer atoms that exceed the context's precision.
     _draw_numbertype(T) <: Union{Float16,Float32} && return _promote_draws(ctx, promote_type(T, Float64), draws, components)
     throw(ArgumentError("The device cannot represent these superposition variates in a common number type exactly"))
 end
 
-@inline function _draws_preserved(c, x, y)
+@inline function _draws_preserved(ctx, c, x, y)
     S, T = _draw_numbertype(eltype(x)), _draw_numbertype(eltype(y))
-    S === T || (S <: AbstractFloat && T <: AbstractFloat) || _preserves_values(c, T, x, y) === true
+    S === T && return true
+    S === Bool && T <: Union{Integer,AbstractFloat} && return true
+    S <: AbstractFloat && T <: AbstractFloat && return true
+    _preserves_values(ctx, c, T, x, y) === true
 end
 @inline _draw_numbertype(::Type{T}) where {T} = T
-@inline _preserves_values(c, T, x, y) = _same_draws(x, y)
-@inline _preserves_values(c::Dirac, T, x, y) = _same_draws(c.x, _convert_draws(T, c.x))
-@inline _preserves_values(c::AbstractWeightedMeasure, T, x, y) = _preserves_values(basemeasure(c), T, x, y)
+# Compare known values in the underlying number type, outside the trace.
+@inline function _preserves_values(ctx, c, T, x, y)
+    _values_known(x) || return false
+    _same_draws(x, _values_known(y) ? y : _convert_draws(T, x))
+end
+@inline _preserves_values(ctx, c::Dirac, T, x, y) = _values_known(c.x) && _same_draws(c.x, _convert_draws(T, c.x))
+@inline _preserves_values(ctx, c::AbstractWeightedMeasure, T, x, y) = _preserves_values(ctx, basemeasure(c), T, x, y)
+function _preserves_values(ctx, c::Counting{<:AbstractRange{<:Integer}}, ::Type{T}, x, y) where {T<:AbstractFloat}
+    _values_known(x) && return _preserves_values(ctx, nothing, T, x, y)
+    lo, hi = extrema(c.support)
+    _values_known(lo) && _values_known(hi) && -maxintfloat(T) <= lo && hi <= maxintfloat(T)
+end
 @inline _same_draws(x::Number, y::Number) = isequal(x, y)
 @inline _same_draws(x, y) = all(isequal.(x, y))
 
@@ -307,15 +360,15 @@ end
 @inline _tail(xs::Tuple) = Base.tail(xs)
 @inline _tail(xs::AbstractVector) = view(xs, firstindex(xs)+1:lastindex(xs))
 
-# The first component whose cumulative mass exceeds the threshold:
+# Keep the last positive mass at the upper endpoint of a (0,1] grid.
 @inline _select_draws(thresholds, X, ::Any, ::Tuple{}, ::Tuple{}) = X
 @inline function _select_draws(thresholds, X, csum, masses::Tuple, Ys::Tuple)
-    X_new = ifelse.(thresholds .< csum, X, first(Ys))
+    X_new = ifelse.((thresholds .< csum) .| iszero(first(masses)), X, first(Ys))
     _select_draws(thresholds, X_new, csum + first(masses), Base.tail(masses), Base.tail(Ys))
 end
 function _select_draws(thresholds, X, csum, masses::AbstractVector, Ys::AbstractVector)
     for (mass, Y) in zip(masses, Ys)
-        X = ifelse.(thresholds .< csum, X, Y)
+        X = ifelse.((thresholds .< csum) .| iszero(mass), X, Y)
         csum += mass
     end
     return X
@@ -333,9 +386,10 @@ function _pointwise_draws(ctx, μ::SuperpositionMeasure{<:AbstractVector}, indic
 end
 
 function _draw_from_cumulative(ctx, components, cumulative, indices)
+    last_positive = searchsortedfirst(cumulative, last(cumulative))
     return map(indices) do _
         threshold = rand(ctx) * last(cumulative)
-        i = min(searchsortedlast(cumulative, threshold) + 1, lastindex(cumulative))
+        i = min(searchsortedlast(cumulative, threshold) + 1, last_positive)
         rand_impl(ctx, components[i])
     end
 end
@@ -358,6 +412,8 @@ end
 @inline function insupportof(d::SuperpositionMeasure, x)
     mapreduce(c -> _insupport_mask(insupportof(c, x)), |, values(d.components))
 end
+
+@inline _relative_support(d::SuperpositionMeasure, x) = mapreduce(c -> _relative_support(c, x), |, values(d.components))
 
 
 @inline mspace_flatsize(μ::SuperpositionMeasure) = mspace_flatsize(typeof(μ))

@@ -57,7 +57,7 @@ end
 @inline function _generic_powermeasure_stage2(μ::WeightedMeasure, exponent::Tuple)
     ν = μ.base^exponent
     n = size2length(axes2size(exponent))
-    k = iszero(n) ? zero(μ.logweight) : n * μ.logweight
+    k = iszero(n) ? zero(dynamic(μ.logweight)) : n * μ.logweight
     return weightedmeasure(k, ν)
 end
 
