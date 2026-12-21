@@ -16,7 +16,7 @@ using MeasureBase: productmeasure, pushfwd, mcombine, weightedmeasure, superpose
 using MeasureBase: batched_rand_impl
 using MeasureBase.InverseFunctions: inverse
 using ArraysOfArrays: sliced, flatview
-using AffineMaps: Mul, MulAdd
+using AffineMaps: Mul, MulAdd, AddMul
 using Distributions: Normal, Uniform, Exponential, Logistic, Cauchy, Laplace, LogNormal, Weibull, Gamma, Beta
 using Distributions: Poisson, Bernoulli, Binomial, MvNormal, Dirichlet
 import PDMats
@@ -120,8 +120,19 @@ _plain(x::Tuple) = map(_plain, x)
         Ya = randn(2, 20)
         ra = flatview(transport_to(StdUniform()^2, νac).(sliced(CuArray(Ya), Val(1))))
         @test ra isa CuArray && Array(ra) ≈ flatview(transport_to(StdUniform()^2, νa).(sliced(Ya, Val(1))))
-        # AffineMaps has no device support for log-abs-det-Jacobians yet:
-        @test_broken Array(logdensities(νac, CuArray(Ya))) ≈ logdensities(νa, Ya)
+        @test Array(logdensities(νac, CuArray(Ya))) ≈ logdensities(νa, Ya)
+        # A pivot changes the determinant sign, never the log density.
+        dense = Float32[-1 -1; -3 -1]
+        host = pushfwd(AddMul(b, A), StdNormal()^2)
+        device = pushfwd(AddMul(CuArray(b), CuArray(A)), StdNormal()^2)
+        @test logdensityof(device, CuArray(Ya[:, 1])) ≈ logdensityof(host, Ya[:, 1])
+        for g in (Mul, inverse ∘ Mul)
+            host = pushfwd(g(dense), StdNormal()^2)
+            device = pushfwd(g(CuArray(dense)), StdNormal()^2)
+            points = reshape(Float32.(Ya), 2, 4, 5)
+            scores = logdensities(device, CuArray(points))
+            @test scores isa CuArray{Float32} && Array(scores) ≈ logdensities(host, points)
+        end
     end
 
     @testset "wrapped distributions" begin

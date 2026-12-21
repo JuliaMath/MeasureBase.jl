@@ -7,7 +7,7 @@ using MeasureBase: PushforwardMeasure, AdaptRootMeasure, PushfwdRootMeasure
 using MeasureBase: StaticInteger
 using AffineMaps: AbstractAffineMap, Mul, Add, Subtract, MulAdd, AddMul, InvMul, InvMulAdd, InvAddMul
 using ChangesOfVariables: with_logabsdet_jacobian
-using LinearAlgebra: diag, isdiag
+using LinearAlgebra: diag, isdiag, lu
 import Statistics
 
 # Affine maps treat matrices as batches of column vectors, so batches of
@@ -35,7 +35,8 @@ const _AffinePushfwd{M,S} = PushforwardMeasure{<:AbstractAffineMap,<:AbstractAff
 end
 _preserves_vector_size(f) = false
 _preserves_vector_size(::Union{Add,Subtract}) = true
-_preserves_vector_size(f::Union{Mul,InvMul,MulAdd,AddMul,InvMulAdd,InvAddMul}) =
+const _MatrixMap = Union{Mul,InvMul,MulAdd,AddMul,InvMulAdd,InvAddMul}
+_preserves_vector_size(f::_MatrixMap) =
     f.A isa Number || (f.A isa AbstractMatrix && size(f.A, 1) == size(f.A, 2))
 
 @inline function MeasureBase._pushfwd_preimage(ν::_AffinePushfwd{M,PushfwdRootMeasure}, y::AbstractVector{<:Number}) where {M}
@@ -192,14 +193,38 @@ for (bhead, head) in [(:batched_logdensityof_impl, :logdensityof_impl), (:batche
     end
 end
 
+# Generic logabsdet indexes the factors one entry at a time. On a device,
+# reuse the solve's LU factors and reduce the diagonal on the device.
+_affine_with_ladj(f, Y) = with_logabsdet_jacobian(f, Y)
+function _affine_with_ladj(f::_MatrixMap, Y::AbstractVecOrMat{T}) where {T<:Union{Float32,Float64}}
+    A = f.A
+    if !(A isa DenseMatrix{T}) || MeasureBase._is_host_array(A) || size(A, 1) != size(A, 2)
+        return with_logabsdet_jacobian(f, Y)
+    end
+    F = lu(A)
+    inverse = f isa Union{InvMul,InvMulAdd,InvAddMul}
+    X = _apply_factored(f, F, Y)
+    # Row permutations have determinant of unit magnitude. One constant
+    # suffices for all columns, even when the batch has several axes.
+    d = diag(F.factors)
+    logabs(x) = inverse ? -log(abs(x)) : log(abs(x))
+    ladj = Y isa AbstractVector ? sum(logabs, d) : sum(logabs, d; dims = 1)
+    return X, ladj
+end
+_apply_factored(f, F, Y) = f(Y)
+_apply_factored(::InvMul, F, Y) = F \ Y
+_apply_factored(f::InvMulAdd, F, Y) = InvMulAdd(F, f.b)(Y)
+_apply_factored(f::InvAddMul, F, Y) = InvAddMul(f.b, F)(Y)
+
 function _affine_pushfwd_ld(ν::PushforwardMeasure, Y::AbstractArray, ::StaticInteger{1})
-    X2, ladj2 = with_logabsdet_jacobian(ν.finv, _as_columns(Y))
+    X2, ladj2 = _affine_with_ladj(ν.finv, _as_columns(Y))
     ℓ = MeasureBase.batched_logdensityof_impl(ν.origin, _columns_back(X2, Y))
     return MeasureBase._lazy_combine_ladj(ℓ, _ladj_back(ladj2, Y))
 end
 _affine_pushfwd_ld(ν::PushforwardMeasure, Y::AbstractArray, k) = MeasureBase._default_batched_kernel(MeasureBase.logdensityof_impl, ν, Y, k)
 
 @inline _ladj_back(ladj::Number, ::AbstractVector) = ladj
+@inline _ladj_back(ladj::AbstractVector, ::AbstractArray) = ladj
 @inline _ladj_back(ladj::AbstractMatrix, Y::AbstractArray) = reshape(ladj, Base.tail(size(Y)))
 
 

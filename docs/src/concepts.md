@@ -126,9 +126,9 @@ evaluated measure by measure, each with its own batched kernel.
 
 - On CUDA, batched Gamma and Beta densities and transports to and from
   `StdNormal()` run on the device. Dirichlet densities and the transport
-  from the simplex to the unit cube are also tested. A matrix-affine
-  pushforward can transport variates on CUDA, but evaluating its density
-  requires a device log-abs-det Jacobian that AffineMaps does not provide.
+  from the simplex to the unit cube are also tested. Affine pushforwards
+  support density evaluation on CUDA for dense, square, invertible
+  matrices and vector variates of the same type (`Float32` or `Float64`).
 - Under Reactant, batched Gamma, Beta and Dirichlet densities compile with
   fixed distribution parameters. Gamma and Beta transports to `StdNormal()`
   require incomplete gamma and beta functions that SpecialFunctions does
