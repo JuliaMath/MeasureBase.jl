@@ -41,14 +41,18 @@ MeasureBase.logdensityof_impl(m::VecTestMeasure, x) = -sum(abs2, x) / (2 * m.s)
 include("testutils.jl")
 
 @testset "logdensities" begin
-    @testset "reductions over lazy slices" begin
-        lazy(f, n) = Base.Broadcast.instantiate(Base.broadcasted(f, Base.OneTo(n)))
-        total(f, n) = MeasureBase._sum_leading_logd(lazy(f, n), static(1))
-        @test total(Float32, 0) === 0.0f0
-        @test total(i -> (-Inf, Inf)[i], 2) == -Inf
-        @test total(i -> (Inf, -Inf)[i], 2) == -Inf
-        @test isnan(total(i -> (NaN, 1.0)[i], 2))
-        @test total(i -> Base.inferencebarrier(Float32(i)), 2) === 3.0f0
+    @testset "power reductions" begin
+        n = 2^20
+        xs = range(1f0, 1f0; length = n)
+        @test logdensityof(StdNormal()^n, xs) ≈ n * logdensityof(StdNormal(), 1f0)
+        @test logdensityof(StdNormal()^0, 1f0:0f0) === 0f0
+
+        μ = mintegrate_exp(identity, Lebesgue())^2
+        @test logdensityof(μ, [-Inf, Inf]) == -Inf
+        @test logdensityof(μ, [Inf, -Inf]) == -Inf
+        @test isnan(logdensityof(μ, [NaN, 1.0]))
+        ν = mintegrate_exp(x -> Base.inferencebarrier(Float32(x)), Lebesgue())^2
+        @test logdensityof(ν, 1:2) == 3.0f0
     end
 
     @testset "scalar variates" begin

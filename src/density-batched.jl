@@ -418,9 +418,9 @@ end
 end
 function _sum_leading_logd(ℓ::Broadcast.Broadcasted{<:Broadcast.DefaultArrayStyle}, n::StaticInteger{N}; kw...) where {N}
     axs = axes(ℓ)
-    # Slices inside device kernels use isbits broadcasts. Even the empty
-    # case must avoid array allocation and recursive pairwise reductions.
-    if N == length(axs) && isbits(ℓ)
+    # Device slices need a nonallocating, nonrecursive reduction. Host
+    # ranges are also isbits but need pairwise summation for long inputs.
+    if N == length(axs) && isbits(ℓ) && any(x -> x isa StridedArray, ℓ.args)
         T = Broadcast.combine_eltypes(ℓ.f, ℓ.args)
         isconcretetype(T) && return foldl(_add_logdensities, ℓ; init = zero(T), kw...)
     end
