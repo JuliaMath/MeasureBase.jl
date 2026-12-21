@@ -63,7 +63,8 @@ end
 
 logdensity_def(μ::Half, x) = logdensity_def(unhalf(μ), x)
 
-@inline insupportof(d::Half, x) = _insupport_and(x ≥ 0, insupportof(unhalf(d), x))
+# A pushed parent may defer its support check until it can invert the map.
+@inline insupportof(d::Half, x) = (x ≥ 0) & _relative_support(unhalf(d), x)
 
 testvalue(::Type{T}, ::Half) where {T} = one(T)
 

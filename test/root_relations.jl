@@ -4,7 +4,8 @@ using MeasureBase
 using MeasureBase: StdNormal, Half, logdensities
 using MeasureBase: pushfwd, superpose, productmeasure, PushfwdRootMeasure
 import MeasureBase
-using Distributions: Normal, Poisson, Binomial, Beta, Dirichlet, MvNormal, DiscreteNonParametric, logpdf, pdf
+using Distributions: Normal, Poisson, Binomial, Beta, Dirichlet, MvNormal, Multinomial
+using Distributions: DiscreteNonParametric, logpdf, pdf
 using AffineMaps: Mul, Add
 using Random: Xoshiro
 using InverseFunctions: InverseFunctions, setinverse
@@ -247,9 +248,39 @@ MeasureBase.logdensity_rel_def(r::_TiltedReference{0}, m::_QuadraticTilt, x) =
         v = F([3, 4])
         w = [nextfloat(v[1]), v[2]]
         ℓ = logpdf(Poisson(2.0), 3) + logpdf(Poisson(2.0), 4)
-        @test logdensityof(pair, v) ≈ ℓ
+        @test (@inferred logdensityof(pair, v)) ≈ ℓ
         @test logdensities(pair, hcat(v, w)) ≈ [ℓ, -Inf]
         @test logdensities(pair + StdNormal()^2, hcat(v, w)) ≈ [ℓ, sum(logpdf.(Normal(), w))]
+        for q in (pushfwd(F, mcombine(vcat, P, P)), pushfwd(f, P^2),
+                  pushfwd(Mul([0.1 0.0; 0.0 0.1]), P^2))
+            @test logdensityof(q, v) ≈ ℓ
+            @test logdensities(q, hcat(v, w)) ≈ [ℓ, -Inf]
+        end
+        joint = pushfwd(F, asmeasure(Multinomial(7, [0.5, 0.5])))
+        @test logdensities(joint, hcat(v, w, F([3, 3]))) ≈ [log(35 / 128), -Inf, -Inf]
+        @test logdensityof(pushfwd(Base.BroadcastFunction(exp), pair), exp.(v)) ≈ ℓ
+        scale = Mul(0.1f0)
+        wide = Float64(scale(3))
+        @test logdensities(pushfwd(scale, P), [wide, nextfloat(wide), scale(3.0)]) ≈
+            [logpdf(Poisson(2.0), 3), -Inf, -Inf]
+        shift = Add(Float32[0.1, 0.2])
+        images = hcat(Float64.(shift([3, 4])), shift([3.0, 4.0]))
+        @test logdensities(pushfwd(shift, P^2), images) ≈ [ℓ, -Inf]
+        mixed = mcombine(vcat, P, StdNormal())
+        z = [3.0, 0.25]
+        for g in (Base.BroadcastFunction(scale), Mul([0.1 0.0; 0.0 0.2]))
+            @test logdensityof(pushfwd(g, mixed), g(z)) ≈ logdensityof(mixed, z)
+        end
+        for g in (Base.BroadcastFunction(scale), Base.BroadcastFunction(exp))
+            widened = Float64.(g(Float32.(z)))
+            scores = logdensities(pushfwd(g, mixed), hcat(widened, nextfloat.(widened)))
+            @test first(scores) ≈ logdensityof(mixed, z) rtol = eps(Float32)
+            @test last(scores) == -Inf
+        end
+        block = productmeasure(asmeasure.(Poisson.([1.0 2.0; 3.0 4.0])))
+        line = mcombine(vcat, block, StdNormal())
+        x = [1.0, 3.0, 2.0, 4.0, 0.5]
+        @test logdensities(pushfwd(F, line), F(hcat(x, x))) ≈ fill(logdensityof(line, x), 2)
         counts = productmeasure(asmeasure.(Poisson.([2.0, 3.0])))
         @test logdensities(pushfwd(F, counts), hcat(v, w)) ≈ [logdensityof(counts, [3, 4]), -Inf]
         nested = pushfwd(F, (P^2)^2)
@@ -269,6 +300,9 @@ MeasureBase.logdensity_rel_def(r::_TiltedReference{0}, m::_QuadraticTilt, x) =
         @test logdensityof(image, a) ≈ log(0.2)
         @test logdensities(image + StdNormal(), [a, nextfloat(a)]) ≈ [log(0.2), logpdf(Normal(), nextfloat(a))]
         @test logdensities(pushfwd(exp, Counting(0.2:-0.1:0.1)), [a, nextfloat(a)]) == [0, -Inf]
+        for support in ([0.2, 0.1], Set([0.2, 0.1]))
+            @test logdensities(pushfwd(exp, Counting(support)), [a, nextfloat(a)]) == [0, -Inf]
+        end
 
         pp = pushfwd(Mul(2.0), P)
         @test logdensityof(pp, 2.0) ≈ logpdf(Poisson(2.0), 1)

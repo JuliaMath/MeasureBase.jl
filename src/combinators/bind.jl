@@ -121,6 +121,8 @@ can be unambiguously split into `a` and `b` again, knowing `α`. This is
 currently implemented for `f_c` that is either `tuple` or `=>`/`Pair` (these
 work for any combination of variate types), `vcat` (for tuple- or
 vector-like variates) and `merge` (`NamedTuple` variates).
+With `merge`, the field names of `a` and `b` must be disjoint for every
+draw. The check runs when the two draws are combined.
 [`MeasureBase.tpmeasure_split_combined`](@ref) can be specialized to
 support other choices for `f_c`.
 
@@ -302,7 +304,7 @@ end
 function tpmeasure_split_combined(f_c::typeof(vcat), μ::_BindBy{typeof(vcat)}, xy::AbstractVector)
     tpm_μ, a, b, y, xy = _bind_tpm_sc_cat_lμabyxy(f_c, μ, xy)
     # Don't use `x = f_c(a, b)` here, would allocate, splitting xy can use views:
-    x, y = maybestatic_split(xy, maybestatic_length(a) + maybestatic_length(b))
+    x, y = maybestatic_split(xy, maybestatic_length(xy) - maybestatic_length(y))
     return tpm_μ, x, y
 end
 
@@ -313,7 +315,20 @@ end
 
 
 @inline insupportof(μ::Bind, ::Any) = NoFastInsupport{typeof(μ)}()
-@inline _relative_support(μ, x, ::NoFastInsupport{<:Bind}) = !isneginf(logdensityof(μ, x))
+
+function _relative_support(μ::Bind, x)
+    a, b = _support_parts(μ.f_c, μ.α, x)
+    # The kernel need only be defined on the support of the primary measure.
+    return _select(_relative_support(μ.α, a),
+        () -> _secondary_support(μ.f_c, _get_β_a(μ, a), b), Returns(false))
+end
+
+# A projection keeps the primary point and weights it by the conditional mass.
+_support_parts(::typeof(firstarg), α, a) = (a, nothing)
+_secondary_support(::typeof(firstarg), β, ::Nothing) = !isneginf(_sampling_logmass(β))
+function localmeasure(μ::_BindBy{typeof(firstarg)}, a)
+    weightedmeasure(_sampling_logmass(_get_β_a(μ, a)), localmeasure(μ.α, a))
+end
 
 @inline _unweighted(μ::Bind) = mbind(_unweighted ∘ μ.f_β, _unweighted(μ.α), μ.f_c)
 

@@ -27,4 +27,12 @@ import Distributions
     @test logdensities(g, [0.0, 1.0]) == [-Inf, -Inf]
     @test logdensities(g^2, [0.0 1.0; 1.0 1.0]) == [-Inf, -Inf]
     @test logdensityof(0.5 * StdNormal(), 0.3) ≈ log(0.5) + logdensityof(StdNormal(), 0.3)
+
+    n = StdNormal()
+    z = 0 * μ₀
+    @test !insupportof(z, 0.0)
+    @test logdensity_rel(z, n, 0.0) == -Inf
+    @test logdensity_rel(n + z, n, 0.0) == 0
+    @test logdensity_rel(n, z + n, 0.0) == 0
+    @test logdensity_rel(weightedmeasure(-1_000.0, μ₀), n, 0.0) == Inf
 end

@@ -317,11 +317,22 @@ end
     return _pushfwd_preimage(ν, flat)
 end
 @inline function _pushfwd_preimage(ν::_ElementwisePushfwd{M,PushfwdRootMeasure}, y::Union{Tuple,AbstractArray{<:Number}}) where {M}
+    _elementwise_preimage(ν.origin, ν.f.f, ν.finv.f, y)
+end
+@inline function _elementwise_preimage(origin, f, finv, y, mixed = false)
     # A broadcast acts on each scalar atom independently, also in flat batches.
-    μ, n = _pwr_unwrap(ν.origin)
-    f, finv = ν.f.f, ν.finv.f
-    preimage(m, t) = _atomic_preimage(m, f, t, finv(t))
-    if ν.origin isa ProductMeasure{<:Tuple} && all(m -> _stream_ndims(m) isa StaticInteger{0}, marginals(μ))
+    μ, _ = _pwr_unwrap(origin)
+    function preimage(m, t)
+        x = finv(t)
+        atom = _atomic_preimage(m, f, t, x)
+        # A mixed stream can promote the input before mapping it. An outer
+        # stream can then widen the image. Accept only exact forward matches.
+        if mixed && atom isa AbstractFloat && isnan(atom)
+            return _promoted_preimage(m, f, t, x, typeof(t))
+        end
+        return atom
+    end
+    if origin isa ProductMeasure{<:Tuple} && all(m -> _stream_ndims(m) isa StaticInteger{0}, marginals(μ))
         if y isa AbstractArray
             _check_stream_length(μ, y, static(true))
             y = _stream_batch(μ, y)
@@ -331,13 +342,37 @@ end
     elseif μ isa ProductMeasure{<:AbstractArray}
         mar = marginals(μ)
         if _static_ndims_of(stream_ndims(eltype(mar))) isa StaticInteger{0}
-            _check_flatsize(y, maybestatic_size(mar))
-            return _materialize(_marginal_broadcast(preimage, mar, y))
+            Y = mixed ? _stream_batch(origin, y) : y
+            _check_flatsize(Y, maybestatic_size(mar))
+            X = _materialize(_marginal_broadcast(preimage, mar, Y))
+            return mixed ? reshape(X, size(y)) : X
         end
-    elseif !iszero(n) && _stream_ndims(μ) isa StaticInteger{0} && _pushfwd_root(μ) isa True
+    elseif _stream_ndims(μ) isa StaticInteger{0} && _pushfwd_root(μ) isa True
         return broadcast(Base.Fix1(preimage, μ), y)
+    elseif _integer_lattice(μ)
+        return broadcast(Base.Fix1(preimage, Counting()), y)
+    elseif μ isa CombinedMeasure{typeof(vcat)} && fixed_stream_size(μ) isa True &&
+            _pushfwd_root(μ) isa True
+        a, b = _batched_split(y, _fixed_stream_length(μ.α))
+        function part(m, t)
+            x = _elementwise_preimage(m, f, finv, t, true)
+            return x isa Tuple ? _as_stream_batch(x, m) : x
+        end
+        return vcat(part(μ.α, a), part(μ.β, b))
     end
-    return ν.finv(y)
+    return broadcast(finv, y)
+end
+
+@inline function _promoted_preimage(m, f, t, x, ::Type{T}) where {T}
+    atom = _atomic_preimage(m, k -> f(convert(T, k)), t, x)
+    if isnan(atom)
+        if T === Float64 && Float32(t) == t
+            return _promoted_preimage(m, f, t, x, Float32)
+        elseif T === Float32 && Float16(t) == t
+            return _promoted_preimage(m, f, t, x, Float16)
+        end
+    end
+    return atom
 end
 @inline _atomic_preimage(μ, f, y, x) = x
 @inline function _atomic_preimage(μ, f, y, x::AbstractFloat)
@@ -367,11 +402,26 @@ end
 end
 
 const _IntegerCounting = Counting{<:Union{IntegerValues,BoundedInts,AbstractRange{<:Integer},AbstractSet{<:Integer},AbstractVector{<:Integer}}}
+@inline function _integer_lattice(origin)
+    μ, _ = _pwr_unwrap(origin)
+    if μ isa CombinedMeasure{typeof(vcat)}
+        return _integer_lattice(μ.α) && _integer_lattice(μ.β)
+    elseif μ isa ProductMeasure{<:Union{Tuple,AbstractArray}}
+        return all(_integer_lattice, marginals(μ))
+    end
+    return _integer_coordinates(μ)
+end
+@inline _integer_coordinates(μ) = μ isa _IntegerCounting
 @inline function _lattice_preimage(root::_IntegerCounting, f, y, x)
     k = round(x)
     # Only an exact forward image carries mass, including when the inverse
     # rounds a neighboring target value to an integer.
-    return insupportof(root, k) && f(k) == y ? k : oftype(x, NaN)
+    insupportof(root, k) || return oftype(x, NaN)
+    # A flat stream may widen the image of an integer before inversion.
+    if typemin(Int) <= k <= typemax(Int) && applicable(f, Int(k))
+        return f(Int(k)) == y ? k : oftype(x, NaN)
+    end
+    return f(k) == y ? k : oftype(x, NaN)
 end
 
 # Pushforwards by elementwise functions evaluate densities over flat
@@ -555,22 +605,28 @@ massof(m::PushforwardMeasure) = massof(m.origin)
 _normalized_sampling_base(ν::PushforwardMeasure) = PushforwardMeasure(ν.f, ν.finv, normalize(ν.origin), ν.style, ν.varsize)
 @inline _unweighted(ν::PushforwardMeasure) = PushforwardMeasure(ν.f, ν.finv, _unweighted(ν.origin), ν.style, ν.varsize)
 
-rand_impl(ctx::_DrawSource, ν::PushforwardMeasure) = _pushfwd_draw(ctx, ν.origin, _apply_to_variate(unwrap(ν.f), _draw_component(ctx, ν.origin)))
+function rand_impl(ctx::_DrawSource, ν::PushforwardMeasure)
+    x = _draw_component(ctx, ν.origin)
+    return _pushfwd_draw(ctx, ν, _apply_to_variate(unwrap(ν.f), x))
+end
 
-# Transformed draws have the precision of the context, transformed atoms
-# stay exact:
-@inline function _pushfwd_draw(ctx::GenContext, origin, y)
-    μ, _ = _pwr_unwrap(origin)
-    if μ isa ProductMeasure{<:AbstractArray}
-        _atomic_draw(eltype(marginals(μ))) && return y
-    elseif μ isa ProductMeasure{<:Tuple}
-        any(m -> _atomic_draw(typeof(m)), marginals(μ)) && return y
-    elseif _atomic_draw(typeof(μ))
-        return y
+# A broadcast preserves the correspondence between tuple fields and
+# marginals. Other maps can mix or reorder the fields.
+@inline function _pushfwd_draw(ctx::GenContext, ν, y)
+    μ, _ = _pwr_unwrap(ν.origin)
+    if unwrap(ν.f) isa Base.BroadcastFunction && y isa Tuple && μ isa ProductMeasure{<:Tuple}
+        return map((m, t) -> _image_precision(ctx, m, t), marginals(μ), y)
     end
+    return _image_precision(ctx, μ, y)
+end
+@inline function _image_precision(ctx, μ, y)
+    _atomic_draw(μ) && return y
     return convert_realtype(get_precision(ctx), y)
 end
+@inline _atomic_draw(μ::AbstractMeasure) = _atomic_draw(typeof(μ))
+@inline _atomic_draw(μ::PushforwardMeasure) = _atomic_draw(μ.origin)
 @inline _atomic_draw(::Type{M}) where {M} = M <: Union{Dirac,Counting}
+@inline _atomic_draw(::Type{<:PushforwardMeasure{F,I,M}}) where {F,I,M} = _atomic_draw(M)
 @inline _pushfwd_draw(::_TypedDraw, ::Any, y) = y
 
 # Batches of pushforwards apply the function to the variates of a batch of
@@ -579,7 +635,7 @@ function batched_rand_impl(ctx::GenContext, ν::PushforwardMeasure, sz::SizeLike
     _pushfwd_batched_rand(ctx, ν, sz, _stream_ndims(ν.origin))
 end
 @inline function _pushfwd_batched_rand(ctx::GenContext, ν::PushforwardMeasure, sz::SizeLike, ::StaticInteger)
-    _pushfwd_draw(ctx, ν.origin, _apply_batched(ν.f, batched_rand_impl(ctx, ν.origin, sz), ν.origin))
+    _pushfwd_draw(ctx, ν, _apply_batched(ν.f, batched_rand_impl(ctx, ν.origin, sz), ν.origin))
 end
 @inline function _pushfwd_batched_rand(ctx::GenContext, ν::PushforwardMeasure, sz::SizeLike, ::NoMSpaceElementSize)
     _batched_rand_pointwise(ctx, ν, sz)
@@ -657,6 +713,7 @@ end
 function _composed_pushfwd(f, μ::PushforwardMeasure, style, varsize, ::True)
     PushforwardMeasure(fcomp(f, μ.f), fcomp(μ.finv, inverse(f)), μ.origin, style, varsize)
 end
+fcomp(f::Base.BroadcastFunction, g::Base.BroadcastFunction) = Base.BroadcastFunction(fcomp(f.f, g.f))
 _composed_pushfwd(f, μ::PushforwardMeasure, style, varsize, ::False) = PushforwardMeasure(f, inverse(f), μ, style, varsize)
 
 # Keep a transport's source and target references available for density

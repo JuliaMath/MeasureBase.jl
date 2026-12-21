@@ -11,6 +11,7 @@ using MeasureBase: StdExponential, StdLogistic, StdNormal, StdUniform
 using MeasureBase: mcombine, mbind, productmeasure, transport_to, pushfwd, superpose, restrict, massof
 using StructArrays: StructArray
 using AffineMaps: Mul
+import Distributions
 
 @testset "mcombine" begin
     stblrng() = StableRNG(789990641)
@@ -147,6 +148,35 @@ using AffineMaps: Mul
         @test y isa AbstractVector{<:Real} && length(y) == 2
         ab_reco = transport_to(μ, StdUniform()^2)(y)
         @test ab_reco.first ≈ ab.first && ab_reco.second ≈ ab.second
+    end
+
+    @testset "relative support of combined measures" begin
+        endpoint = asmeasure(Distributions.Beta(2.0, 1.0))
+        shifted = asmeasure(Distributions.Uniform(2.0, 3.0))
+        atom = MeasureBase.Dirac(0.0)
+        m, q = mcombine(vcat, atom, endpoint), mcombine(vcat, atom, shifted)
+        @test logdensity_rel(m, q, [0.0, 0.0]) == Inf
+        @test logdensity_rel(q, m, [0.0, 0.0]) == -Inf
+
+        p = productmeasure((a = StdNormal(),))
+        r = productmeasure((b = StdNormal(),))
+        weighted = mcombine(merge, 2p, r)
+        @test logdensity_rel(weighted, mcombine(merge, p, r), (a = 0.0, b = 0.0)) ≈ log(2)
+
+        inner = mbind(productmeasure((a = StdUniform(),)), merge) do a
+            a.a == 1 ? r : productmeasure((c = StdNormal(),))
+        end
+        outer = mcombine(merge, inner, productmeasure((d = StdNormal(),)))
+        @test logdensity_rel(outer, outer, (a = 1.0, b = 0.0, d = 0.0)) == 0
+    end
+
+    @testset "weighted products in flat streams" begin
+        p = productmeasure((n = Counting(11:20), p = asmeasure(Distributions.Poisson(2.0))))^2
+        x = Float32[11, 2, 12, 1, 0]
+        m = mcombine(vcat, MeasureBase.weightedmeasure(0.25, p), StdNormal())
+        expected = 0.25 + 2log(2) - 4 - log(2π) / 2
+        @test logdensityof(m, x) ≈ expected rtol = eps(Float32)
+        @test logdensities(m, hcat(x, x)) ≈ fill(expected, 2) rtol = eps(Float32)
     end
 
     @testset "relative densities of vcat combinations and binds" begin

@@ -6,6 +6,7 @@ using Random
 using LinearAlgebra: normalize
 using StableRNGs: StableRNG
 using AffineMaps: Mul, Add
+import Distributions
 
 using MeasureBase
 using MeasureBase: StdExponential, StdNormal, StdUniform
@@ -261,6 +262,39 @@ MeasureBase.tpmeasure_split_combined(::_SwapCombine, α::AbstractMeasure, ba::Tu
         @test logdensity_rel(mcombine(vcat, bv, StdNormal()), mcombine(vcat, bv2, StdNormal()), [0.3, 1.0, 0.1]) ≈ ℓ1 - ℓ2
     end
 
+    @testset "relative support at zero density" begin
+        endpoint = asmeasure(Distributions.Beta(2.0, 1.0))
+        shifted = asmeasure(Distributions.Uniform(2.0, 3.0))
+        z = StdNormal()
+        b = mbind(Returns(z), endpoint, tuple)
+        q = productmeasure((shifted, z))
+        x = (0.0, 0.0)
+        @test logdensity_rel(b, q, x) == Inf
+        @test logdensity_rel(q, b, x) == -Inf
+        @test isnan(logdensity_rel(mbind(Returns(shifted), endpoint, tuple), q, x))
+
+        conditional = mbind(Returns(productmeasure((b = endpoint,))), productmeasure((a = z,)), merge)
+        outside = productmeasure((a = z, b = shifted))
+        @test logdensity_rel(conditional, outside, (a = 0.0, b = 0.0)) == Inf
+
+        flat = mbind(a -> z^Int(a.n), productmeasure((n = z, x = endpoint)), vcat)
+        other = mcombine(vcat, productmeasure((n = z, x = shifted)), z)
+        @test logdensity_rel(flat, other, [1.0, 0.0, 0.0]) == Inf
+        @test logdensity_rel(flat, flat, [1.0, 0.5, 0.0]) == 0
+        weighted = mbind(Returns(z), 2productmeasure((z, z)), vcat)
+        @test logdensity_rel(weighted, weighted, zeros(3)) == 0
+        nested = mbind(a -> z^length(a), (z^2)^3, vcat)
+        @test logdensity_rel(nested, nested, zeros(9)) == 0
+
+        projected = mbind(a -> (1 + a) * z, endpoint, OneTwoMany.firstarg)
+        @test logdensity_rel(projected, shifted, 0.0) == Inf
+        @test logdensity_rel(projected, endpoint, 0.5) ≈ log(1.5)
+        zero_mass = mbind(Returns(0 * z), z, OneTwoMany.firstarg)
+        @test isnan(logdensity_rel(zero_mass, shifted, 0.0))
+        unknown = mbind(Returns(MeasureBase.restrict(>(0), z)), z, OneTwoMany.firstarg)
+        @test_throws ArgumentError logdensity_rel(unknown, shifted, 0.0)
+    end
+
     @testset "conditional exclusion at a singular primary" begin
         singular = mintegrate_exp(x -> -log(abs(x)) / 2, StdUniform())
         b = mbind(Returns(StdUniform()), singular, tuple)
@@ -284,6 +318,7 @@ MeasureBase.tpmeasure_split_combined(::_SwapCombine, α::AbstractMeasure, ba::Tu
         end
         μ_v = mbind(k, α, vcat)
         @test logdensityof(μ_v, [-1.0, 0.0]) == -Inf
+        @test logdensity_rel(μ_v, mcombine(vcat, StdNormal(), StdNormal()), [-1.0, 0.0]) == -Inf
         @test logdensities(μ_v, [-1.0 2.0; 0.0 0.5]) ≈ [-Inf, ℓ(2.0, 0.5)]
         μ_m = mbind(a -> productmeasure((b = k(a.a),)), productmeasure((a = α,)), merge)
         @test logdensityof(μ_m, (a = -1.0, b = 0.0)) == -Inf

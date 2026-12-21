@@ -7,7 +7,7 @@ using MeasureBase: PushforwardMeasure, AdaptRootMeasure, PushfwdRootMeasure
 using MeasureBase: StaticInteger
 using AffineMaps: AbstractAffineMap, Mul, Add, Subtract, MulAdd, AddMul, InvMul, InvMulAdd, InvAddMul
 using ChangesOfVariables: with_logabsdet_jacobian
-using LinearAlgebra: diag
+using LinearAlgebra: diag, isdiag
 import Statistics
 
 # Affine maps treat matrices as batches of column vectors, so batches of
@@ -24,6 +24,60 @@ _affine_on_columns(f, X::AbstractArray, ::Any) = MeasureBase._stack_variates(map
 @inline _columns_back(Y::AbstractMatrix, X::AbstractArray) = reshape(Y, (size(Y, 1), Base.tail(size(X))...))
 
 const _AffinePushfwd{M,S} = PushforwardMeasure{<:AbstractAffineMap,<:AbstractAffineMap,M,S}
+
+@inline function MeasureBase._pushfwd_preimage(ν::_AffinePushfwd{M,PushfwdRootMeasure}, y::AbstractVector{<:Number}) where {M}
+    _affine_preimage(ν, y)
+end
+@inline function MeasureBase._batched_pushfwd_preimage(ν::_AffinePushfwd, Y, ::StaticInteger{1})
+    _columns_back(_affine_preimage(ν, _as_columns(Y)), Y)
+end
+
+function _affine_preimage(ν, Y)
+    if ν.f isa Mul{<:Number}
+        return MeasureBase._elementwise_preimage(ν.origin, ν.f, ν.finv, Y)
+    end
+    X = ν.finv(Y)
+    eltype(X) <: AbstractFloat || return X
+    μ = ν.origin
+    if !MeasureBase._integer_lattice(μ)
+        if μ isa MeasureBase.CombinedMeasure{typeof(vcat)} && ν.f isa Mul{<:AbstractMatrix} &&
+                MeasureBase.fixed_stream_size(μ) isa MeasureBase.True &&
+                MeasureBase._pushfwd_root(μ) isa MeasureBase.True && isdiag(ν.f.A)
+            return _diagonal_preimage(μ, diag(ν.f.A), Y, X)
+        end
+        return X
+    end
+    # A matrix can mix coordinates. Check the image of the whole candidate.
+    K = round.(X)
+    T = _integer_image_type(ν.f, eltype(K))
+    if T <: AbstractFloat && T !== eltype(K)
+        image = ν.f(T.(K))
+    else
+        image = ν.f(K)
+    end
+    return ifelse.(image .== Y, K, oftype.(K, NaN))
+end
+
+# Match the first operation on an integer draw, even when the image was
+# stored in a wider stream. Keep non-finite inverse values representable.
+_integer_image_type(f, T) = T
+_integer_image_type(f::Union{Mul,MulAdd,InvMul,InvAddMul}, T) = eltype(f.A)
+_integer_image_type(f::Union{Add,Subtract,AddMul,InvMulAdd}, T) = eltype(f.b)
+
+# Diagonal maps preserve the separation of discrete and continuous coordinates.
+function _diagonal_preimage(μ, d, Y, X)
+    if μ isa MeasureBase.CombinedMeasure{typeof(vcat)}
+        parts(A) = MeasureBase._batched_split(A, MeasureBase._fixed_stream_length(μ.α))
+        return vcat(map(_diagonal_preimage, (μ.α, μ.β), parts(d), parts(Y), parts(X))...)
+    end
+    MeasureBase._integer_lattice(μ) || return X
+    T = eltype(d)
+    if T <: AbstractFloat && T !== eltype(X)
+        valid = (d .* round.(X) .== Y) .| (d .* T.(round.(X)) .== Y)
+        return ifelse.(valid, round.(X), oftype.(X, NaN))
+    end
+    return ifelse.(d .* round.(X) .== Y, round.(X), oftype.(X, NaN))
+end
 
 # Densities of affine pushforwards of vector variates use the per-column
 # log-abs-det-Jacobians of the inverse map. Pushforwards that adapt the root

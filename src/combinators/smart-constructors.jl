@@ -236,6 +236,23 @@ end
 @inline _pushfwd_root(μ::SuperpositionMeasure) = _any_pushfwd_root(μ.components)
 @inline _any_pushfwd_root(μs) = mapreduce(_pushfwd_root, |, values(μs); init = static(false))
 
+# Avoid scanning homogeneous products, whose marginals can live on a device.
+@inline _atomic_draw(μ::ProductMeasure) = _any_atomic_draw(marginals(μ))
+@inline _atomic_draw(μ::SuperpositionMeasure) = _any_atomic_draw(μ.components)
+@inline _any_atomic_draw(ms) = any(_atomic_draw, values(ms))
+@inline function _any_atomic_draw(ms::AbstractArray{M}) where {M}
+    isconcretetype(M) && return _atomic_draw(M)
+    return any(_atomic_draw, ms)
+end
+@inline _atomic_draw(μ::Union{AbstractWeightedMeasure,PowerMeasure}) = _atomic_draw(first(_pwr_unwrap(μ)))
+@inline _atomic_draw(::Type{<:WeightedMeasure{R,M}}) where {R,M} = _atomic_draw(M)
+@inline _atomic_draw(::Type{<:NormalizedMeasure{M}}) where {M} = _atomic_draw(M)
+@inline _atomic_draw(::Type{<:PowerMeasure{M}}) where {M} = _atomic_draw(M)
+@inline _atomic_draw(::Type{<:Union{ProductMeasure{A},SuperpositionMeasure{A}}}) where {A<:AbstractArray} =
+    _atomic_draw(eltype(A))
+@inline _atomic_draw(::Type{<:Union{ProductMeasure{T},SuperpositionMeasure{T}}}) where {T<:Union{Tuple,NamedTuple}} =
+    any(_atomic_draw, fieldtypes(T))
+
 # Powers of array-variate measures have nested variates (see
 # `_nested_variates`):
 @inline _nested_variates(::Type{<:PowerMeasure{B}}) where {B} = _nested_variates(B) || !(_static_ndims_of(stream_ndims(B)) isa StaticInteger{0})

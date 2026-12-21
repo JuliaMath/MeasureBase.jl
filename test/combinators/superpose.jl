@@ -116,7 +116,7 @@ end
     @test @inferred(MeasureBase.batched_rand_impl(GenContext{Float32}(Xoshiro(1)), s, (4,))) isa Vector{Float64}
     @test @inferred(rand(Xoshiro(1), s)) isa Float64
     weighted = superpose(0.5 * StdNormal(), 0.5 * Dirac(0.0))
-    @test @inferred(rand(Xoshiro(1), weighted)) isa Float64
+    @test @inferred(rand(Xoshiro(1), weighted)) == rand(Xoshiro(1), s)
     @test rand(superpose(StdNormal(), Dirac(0))^4) isa Vector{Float64}
     @test eltype(rand(superpose(asmeasure(Poisson(2.0)), Dirac(0.5))^4)) == Float64
     for m in (Dirac(2^24 + 1) + Dirac(0.5f0), Dirac(1//3) + Dirac(0.5))
@@ -143,11 +143,11 @@ end
     @test all(==([1.0, 2.0]), rand(Xoshiro(42), supported^2))
 
     # Both uniform grids, [0,1) and (0,1], must skip zero-mass atoms.
-    cs = (0.0 * Dirac(1), 1.0 * Dirac(2), 0.0 * Dirac(3))
-    for u in (0.0, 1.0), components in (cs, collect(cs), AbstractMeasure[cs...])
+    cs = (0.0 * Dirac(1), 1.0 * Dirac(2), 1.0 * Dirac(3), 0.0 * Dirac(4))
+    for (u, expected) in ((0.0, 2), (1.0, 3)), components in (cs, collect(cs), AbstractMeasure[cs...])
         m = superpose(components)
-        @test rand(_EndpointRNG(u), m) == 2
-        @test rand(_EndpointRNG(u), m^2) == [2, 2]
+        @test rand(_EndpointRNG(u), m) == expected
+        @test rand(_EndpointRNG(u), m^2) == [expected, expected]
     end
 
     calls = Ref(0)

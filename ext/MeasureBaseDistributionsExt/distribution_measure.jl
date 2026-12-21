@@ -135,6 +135,7 @@ end
 
 # Transformed atoms stay exact as well:
 @inline MeasureBase._atomic_draw(::Type{<:DistributionMeasure{<:Any,Discrete}}) = true
+@inline MeasureBase._integer_coordinates(m::DistributionMeasure{<:ArrayLikeVariate,Discrete}) = eltype(m.obj) <: Integer
 
 # Constant RNGs (for test values) only draw floats, but Distributions'
 # samplers draw integer ranges and may reject constant draws forever, so

@@ -109,6 +109,21 @@ using IrrationalConstants: loghalf
     @test_throws ArgumentError Half(asmeasure(Distributions.Normal(1.0, 1.0)))
     @test_throws ArgumentError Half(asmeasure(Distributions.Uniform()))
     @test smf(Half(asmeasure(Distributions.Uniform(-1.0, 1.0))), Inf) == 1
+    for d in (Distributions.Chisq(2), Distributions.Erlang(2), Distributions.InverseGamma(2),
+              Distributions.FDist(5, 10), Distributions.BetaPrime(2, 2))
+        @test_throws ArgumentError Half(asmeasure(d))
+    end
+    @test smf(Half(2 * asmeasure(Distributions.Normal())), Inf) ≈ 2
+
+    f = AffineMaps.Mul(2.0)
+    parent = asmeasure(Distributions.Uniform(-1.0, 1.0))
+    bounded = Half(pushfwd(f, parent, MeasureBase.PushfwdRootMeasure()))
+    @test insupportof(bounded, 2.0)
+    for x in (-1.0, 3.0)
+        @test !insupportof(bounded, x)
+        @test isnan(logdensity_rel(bounded, bounded, x))
+        @test logdensity_rel(bounded, Lebesgue(), x) == -Inf
+    end
 
     # The fold would double the mass of atoms at zero, parents with atoms
     # are refused, continuous mixtures fold:
@@ -250,6 +265,32 @@ end
     @test sum(y -> exp(logdensityof(p, y)), 0.0:0.5:6.0) ≈ massof(a)
     @test pushfwd(AffineMaps.Mul(2.0), Counting(ℤ)).style isa PushfwdRootMeasure
     @test pushfwd(AffineMaps.Mul(2.0), StdNormal()).style isa AdaptRootMeasure
+end
+
+@testset "precision of transformed draws" begin
+    f = Base.BroadcastFunction(AffineMaps.Mul(0.1))
+    a = Counting(3:3)
+    for m in (a, 2 * a, MeasureBase.normalize(a), pushfwd(exp, a), superpose(a, 2 * a))
+        p = productmeasure((m, StdNormal()))
+        x = rand(Xoshiro(42), Float32, p)
+        q = pushfwd(f, p)
+        @test rand(Xoshiro(42), Float32, q) === (0.1 * x[1], Float32(0.1 * x[2]))
+    end
+    pair = productmeasure((2 * a, StdNormal()))
+    ys = rand(Xoshiro(42), Float32, pushfwd(f, pair)^2)
+    @test all(y -> y[1] == 0.1 * 3 && y[2] isa Float32, ys)
+    swapped = pushfwd(x -> reverse(f(x)), pair)
+    @test last(rand(Xoshiro(42), Float32, swapped)) == 0.1 * 3
+
+    mixed = productmeasure(AbstractMeasure[a, StdNormal()])
+    @test first(rand(Xoshiro(42), Float32, pushfwd(f, mixed))) == 0.1 * 3
+    counts = mcombine(vcat, a, a)
+    pairs = productmeasure([counts, counts])
+    @test rand(Xoshiro(42), Float32, pushfwd(f, pairs)) == fill(fill(0.1 * 3, 2), 2)
+    p = mcombine(vcat, StdNormal(), 2 * a)
+    q = pushfwd(f, p^2)
+    @test all(y -> y[2] == 0.1 * 3, rand(Xoshiro(42), Float32, q))
+    @test all(x -> all(y -> y[2] == 0.1 * 3, x), rand(Xoshiro(42), Float32, q^2))
 end
 
 struct _TwoSiteRoot <: AbstractMeasure

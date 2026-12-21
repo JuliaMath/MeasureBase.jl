@@ -466,6 +466,18 @@ _plain(x::Number) = Float64(x)
         keyed_draw(c) = Array(@jit (c -> MeasureBase.batched_rand_impl(c, StdNormal()^2, (8,)))(c))
         @test keyed_draw(keyed_ctx(1)) == keyed_draw(keyed_ctx(1))
         @test keyed_draw(keyed_ctx(1)) != keyed_draw(keyed_ctx(2))
+        # A product must keep its count bounds until the full stream is
+        # promoted. Powers interleave the fields of each variate.
+        poisson = asmeasure(Poisson(2.0))
+        pair = productmeasure((poisson, StdNormal()))
+        counts = productmeasure((p = poisson, n = Counting(11:20)))
+        for left in (pair, counts^2, mcombine(vcat, poisson, Counting(11:20)))
+            line = mcombine(vcat, left, StdNormal())
+            point = Array(@jit (c -> rand(c, line))(keyed_ctx(42)))
+            batch = Array(@jit (c -> batched_rand_impl(c, line, (8,)))(keyed_ctx(42)))
+            @test eltype(point) == Float32 && isfinite(logdensityof(line, point))
+            @test eltype(batch) == Float32 && all(isfinite, logdensities(line, batch))
+        end
         # Single variates of scalar and array superpositions, drawn
         # branch-free:
         scalar = superpose(StdNormal(), Dirac(0.5f0))

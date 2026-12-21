@@ -40,9 +40,11 @@ affect them.
 Binds are sampled ancestrally from the normalized laws of their components,
 see [`mbind`](@ref).
 
-Floating-point variates have the precision of the context, also through
-transformations. Point masses generate their atom exactly, and integer
-variates (e.g. of counting measures) stay integers.
+Continuous draws use the context precision. Counts stay integers and
+transformed atoms keep their exact values. A map that mixes atomic and
+continuous fields can retain a wider type for the whole result.
+Flat `vcat` streams use a common element type, widening it when needed.
+A draw throws an `ArgumentError` if that type cannot preserve an atom.
 Other types `T` can select a measure-specific representation through
 `rand(rng::AbstractRNG, ::Type{T}, μ::MyMeasure)`. Combinators pass this
 request to their component measures.

@@ -31,6 +31,20 @@ end
     _lazy_add_logweight(_logweight_for(_logweight(d), X), batched_logdensityof_impl(basemeasure(d), X))
 end
 
+# The base determines how many rows its variate consumes from a flat stream.
+function logdensityof_with_rest(μ::AbstractWeightedMeasure, x::AbstractVector)
+    ℓ, a, rest = logdensityof_with_rest(basemeasure(μ), x)
+    return _add_logweight(_logweight_for(_logweight(μ), x), ℓ), a, rest
+end
+function batched_logdensityof_with_rest(μ::AbstractWeightedMeasure, x::AbstractVector, ::Tuple{})
+    ℓ, _, rest = logdensityof_with_rest(μ, x)
+    return ℓ, rest
+end
+function batched_logdensityof_with_rest(μ::AbstractWeightedMeasure, X::AbstractArray, sz::SizeLike)
+    ℓ, rest = batched_logdensityof_with_rest(basemeasure(μ), X, sz)
+    return _lazy_add_logweight(_logweight_for(_logweight(μ), X), ℓ), rest
+end
+
 # A zero weight gives zero densities, also where the base density is
 # infinite:
 @inline _add_logweight(ℓ_w, ℓ) = (y = ℓ_w + ℓ; ifelse(isneginf(ℓ_w), oftype(y, ℓ_w), y))
@@ -85,7 +99,15 @@ end
 
 Base.:*(m::AbstractMeasure, k::Number) = k * m
 
-insupportof(μ::WeightedMeasure, x) = insupportof(μ.base, x)
+# A zero multiplier removes even an atom singular to the other measure.
+# Check the log-weight directly so finite weights cannot underflow to zero.
+@inline _nonzero_weight(μ::WeightedMeasure) = !isneginf(dynamic(μ.logweight))
+function insupportof(μ::WeightedMeasure, x)
+    ins = insupportof(μ.base, x)
+    ins isa NoFastInsupport && return ins
+    return _nonzero_weight(μ) & _insupport_bool(ins)
+end
+@inline _relative_support(μ::WeightedMeasure, x) = _nonzero_weight(μ) & _relative_support(μ.base, x)
 @inline _relative_support(μ::AbstractWeightedMeasure, x) = _relative_support(basemeasure(μ), x)
 
 # The Stieltjes measure function scales with the weight:

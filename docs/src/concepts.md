@@ -278,9 +278,12 @@ HeterogeneousComputing) give algorithms independent, reproducible
 streams, e.g. `rand(subcontext(ctx, :prior, i), μ)`. Deriving them is up
 to the caller, since the same key always yields the same draws.
 
-Floating-point variates have the precision of the context, also through
-transformations and combinators. Point masses generate their atom
-exactly, and integer variates (e.g. of counting measures) stay integers.
+Continuous draws use the context precision. Integer variates (e.g. of
+counting measures) stay integers. Point masses and transformed atoms keep
+their exact values. A broadcast map on a tuple product applies this rule
+to each field. A map that can mix or reorder the fields keeps the whole
+result at the precision of the map when any field is atomic.
+
 Flat streams from `vcat` need a common element type. For example, a
 `Float32` draw combined with the atom `2^24 + 1` uses `Float64`.
 If the stream cannot preserve the atom, the draw throws an `ArgumentError`.

@@ -20,8 +20,8 @@ const _small_mean = 10
 # of at most `_small_mean` have all but 1e-28 of the probability.
 const _inversion_terms = 64
 
-# Counts are `Int`s, and the acceptance tests take them in the float type
-# `T` of the context, which holds integers exactly up to `maxintfloat(T)`:
+# Counts must fit both `Int` and the context precision, even when the
+# acceptance test uses wider arithmetic:
 @inline _max_count(::Type{T}) where {T<:AbstractFloat} = min(maxintfloat(T), T(typemax(Int)))
 
 # Poisson rates stay 16 standard deviations below the largest count:

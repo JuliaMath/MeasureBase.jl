@@ -33,10 +33,13 @@ end
 # Streams are split by the declared variate size of `α` where it is known,
 # `a` then has the layout of the variates of `α`:
 function _generic_split_combined(::typeof(vcat), α::AbstractMeasure, ab::AbstractVector)
-    _split_stream_byvalue(α, ab, mspace_flatsize(α))
+    a, rest = _split_stream_byvalue(α, ab, mspace_flatsize(α))
+    return _stream_variate(α, a), rest
 end
 @inline _split_stream_byvalue(::AbstractMeasure, ab::AbstractVector, sz::SizeLike) = _consume_from_stream(ab, sz)
 @inline _split_stream_byvalue(α::AbstractMeasure, ab::AbstractVector, ::NoMSpaceElementSize) = _split_variate_byvalue(vcat, testvalue(α), ab)
+_split_stream_byvalue(α::Union{ProductMeasure,PowerMeasure,AbstractWeightedMeasure}, ab::AbstractVector, ::NoMSpaceElementSize) =
+    _relative_stream_part(α, ab)
 
 _split_variate_byvalue(::typeof(vcat), test_a::AbstractVector, ab::AbstractVector) =
     maybestatic_split(ab, maybestatic_length(test_a))
@@ -47,8 +50,10 @@ _split_variate_byvalue(::typeof(vcat), ::Number, ab::AbstractVector) =
 _split_variate_byvalue(::typeof(vcat), ::NTuple{N,Any}, ab::Tuple) where {N} =
     _split_after(ab, Val{N}())
 
-function _split_variate_byvalue(::typeof(merge), ::NamedTuple{names_a}, ab::NamedTuple) where {names_a}
-    _split_after(ab, Val(names_a))
+# Base measures in a relative density may declare names but have no test value.
+_mspace_names(μ::AbstractWeightedMeasure) = _mspace_names(basemeasure(μ))
+function _generic_split_combined(::typeof(merge), α::AbstractMeasure, ab::NamedTuple)
+    _split_after(ab, Val(_mspace_names(α)))
 end
 
 @noinline function _split_variate_byvalue(f_c, ::Any, ::Any)
@@ -78,6 +83,10 @@ so `massof(μ) == massof(α) * massof(β)`. The projections
 `mcombine(OneTwoMany.firstarg, α, β)` and `mcombine(OneTwoMany.secondarg, α, β)`
 are `α` resp. `β` weighted by the mass of the other measure. If that mass is
 unknown, the projection has an unknown mass and no density.
+
+For `merge`, the two named tuples must have disjoint field names.
+Construction checks declared names. Combining the draws checks the
+actual names.
 
 The parts of a `CombinedMeasure` are available via
 [`MeasureBase.combinedmeasures`](@ref) and [`MeasureBase.valuecombinator`](@ref).
@@ -214,9 +223,37 @@ end
 
 @inline insupportof(μ::CombinedMeasure, ab) = NoFastInsupport{typeof(μ)}()
 
-# Relative descent needs the support of both components before it can
-# combine their unmasked density definitions.
-@inline _relative_support(μ, ab, ::NoFastInsupport{<:CombinedMeasure}) = !isneginf(logdensityof(μ, ab))
+# A zero density need not exclude a boundary point. Resolve both component
+# supports before descending to their unmasked density definitions.
+function _relative_support(μ::CombinedMeasure, ab)
+    a, b = _support_parts(μ.f_c, μ.α, ab)
+    _relative_support(μ.α, a) & _secondary_support(μ.f_c, μ.β, b)
+end
+
+function _support_parts(f_c, α, ab)
+    _, a, b = tpmeasure_split_combined(f_c, α, ab)
+    return a, b
+end
+_support_parts(f_c::Union{typeof(tuple),Type{Pair}}, α, ab) = _generic_split_combined(f_c, α, ab)
+_secondary_support(f_c, β, b) = _relative_support(β, b)
+
+# In a flat stream even the final part needs its variate shape restored.
+function _support_parts(::typeof(vcat), α, ab::AbstractVector)
+    a, rest = _relative_stream_part(α, ab)
+    return _stream_variate(α, a), rest
+end
+function _secondary_support(::typeof(vcat), β, rest::AbstractVector)
+    b, tail = _relative_stream_part(β, rest)
+    isempty(tail) || _throw_stream_too_long()
+    return _relative_support(β, b)
+end
+_relative_stream_part(μ::AbstractWeightedMeasure, x) = _relative_stream_part(basemeasure(μ), x)
+function _relative_stream_part(μ, x)
+    sz = mspace_flatsize(μ)
+    sz isa SizeLike && return _consume_from_stream(x, sz)
+    _, a, rest = logdensityof_with_rest(μ, x)
+    return a, rest
+end
 
 @inline function mspace_flatsize(μ::CombinedMeasure{typeof(vcat)})
     _vcat_flatsize(mspace_flatsize(μ.α), mspace_flatsize(μ.β))
@@ -242,6 +279,8 @@ mdomain(μ::CombinedMeasure) = combinesets(μ.f_c, mdomain(μ.α), mdomain(μ.β
 
 rootmeasure(μ::CombinedMeasure) = mcombine(μ.f_c, rootmeasure(μ.α), rootmeasure(μ.β))
 @inline _pushfwd_root(μ::CombinedMeasure) = _pushfwd_root(μ.α) | _pushfwd_root(μ.β)
+@inline _atomic_draw(μ::CombinedMeasure{typeof(vcat)}) = _atomic_draw(μ.α) || _atomic_draw(μ.β)
+@inline _atomic_draw(::Type{<:CombinedMeasure{typeof(vcat),A,B}}) where {A,B} = _atomic_draw(A) || _atomic_draw(B)
 
 basemeasure(μ::CombinedMeasure) = mcombine(μ.f_c, basemeasure(μ.α), basemeasure(μ.β))
 
@@ -260,8 +299,8 @@ end
 # Streams are split by the declared variate sizes of the components, also
 # for base measures without test values:
 function logdensity_def(μ::CombinedMeasure{typeof(vcat)}, ab::AbstractVector)
-    a, x2 = _consume_from_stream(ab, _stream_consume_size(μ.α))
-    b, x_rest = _consume_from_stream(x2, _stream_consume_size(μ.β))
+    a, x2 = _relative_stream_part(μ.α, ab)
+    b, x_rest = _relative_stream_part(μ.β, x2)
     isempty(x_rest) || _throw_stream_too_long()
     return logdensity_def(μ.α, a) + logdensity_def(μ.β, b)
 end
@@ -382,7 +421,26 @@ end
 
 @inline _combine_draws(ctx, f_c, components, a, b) = _combine_variates(f_c, a, b)
 @inline _combine_draws(ctx, ::typeof(vcat), components, a, b) =
-    _vcat_streams_as(ctx, (_flat_stream(a), _flat_stream(b)), components)
+    _vcat_streams_as(ctx, map(_draw_stream, (a, b), components), components)
+
+@inline _draw_stream(x, μ) = _flat_stream(x)
+@inline _draw_stream(x, μ::AbstractWeightedMeasure) = _draw_stream(x, basemeasure(μ))
+@inline _draw_stream(x::Union{Tuple,NamedTuple}, μ::ProductMeasure) =
+    map(_draw_stream, values(x), values(marginals(μ)))
+@inline function _draw_stream(x::AbstractArray, μ::PowerMeasure)
+    fixed_stream_size(μ) isa True || return _flat_stream(x)
+    X = _flat_storage(x)
+    if X isa Union{Tuple,NamedTuple} && first(_pwr_unwrap(μ)) isa ProductMeasure
+        return _draw_stream_batch(X, μ)
+    end
+    return _flat_stream_nested(x, X)
+end
+
+@inline _draw_stream_batch(X, μ) = _as_stream_batch(X, μ)
+@inline function _draw_stream_batch(X::Union{Tuple,NamedTuple}, μ)
+    ν, _ = _pwr_unwrap(μ)
+    map(_draw_stream_batch, values(X), values(marginals(ν)))
+end
 
 # Variates of vcat-combined measures are flat streams, nested variates of
 # the components (e.g. of powers of measures with value-dependent sizes)
@@ -397,11 +455,36 @@ end
 # A flat stream needs one element type. Widen it if ordinary promotion
 # would move an atom outside its support.
 @inline _vcat_streams(xs...) = _vcat_streams_as(nothing, xs, map(_ -> nothing, xs))
-@inline function _vcat_streams_as(ctx, xs, components, ::Type{T} = promote_type(map(eltype, xs)...)) where {T}
+@inline function _vcat_streams_as(ctx, xs, components, ::Type{T} = _stream_eltype(xs)) where {T}
     ys = _try_promote_draws(ctx, T, xs, components)
-    isnothing(ys) || return vcat(ys...)
+    isnothing(ys) || return vcat(map(_join_stream, ys, components)...)
     _draw_numbertype(T) <: Union{Float16,Float32} && return _vcat_streams_as(ctx, xs, components, promote_type(T, Float64))
     throw(ArgumentError("Cannot represent these variates exactly in a flat stream"))
+end
+
+# Check each leaf against its own marginal before concatenation loses the
+# bounds needed to convert traced counts, even in an all-integer subproduct.
+@inline _stream_eltype(x) = eltype(x)
+@inline _stream_eltype(xs::Tuple) = promote_type(map(_stream_eltype, xs)...)
+
+# An inner vcat has already joined its integers. During tracing only the
+# component bounds can establish that all of them fit the outer stream.
+function _preserves_values(ctx, μ::CombinedMeasure{typeof(vcat)}, T, x, y)
+    _values_known(x) && return _preserves_values(ctx, nothing, T, x, y)
+    return _preserves_values(ctx, μ.α, T, x, y) && _preserves_values(ctx, μ.β, T, x, y)
+end
+
+@inline _convert_draws(::Type{T}, xs::Tuple) where {T} = map(x -> _convert_draws(T, x), xs)
+@inline function _draws_preserved(ctx, μ, xs::Tuple, ys::Tuple)
+    ν, _ = _pwr_unwrap(μ)
+    all(map((m, x, y) -> _draws_preserved(ctx, m, x, y), values(marginals(ν)), xs, ys))
+end
+@inline _join_stream(x, μ) = x
+@inline function _join_stream(xs::Tuple, μ)
+    ν, n = _pwr_unwrap(μ)
+    rows = vcat(map(_join_stream, xs, values(marginals(ν)))...)
+    iszero(n) && return rows
+    return merge_leading_dims(rows, static(1) + n)
 end
 
 @inline _flat_stream(x::Number) = x
@@ -423,8 +506,8 @@ function batched_rand_impl(ctx::GenContext, μ::CombinedMeasure{typeof(vcat)}, s
     _combined_batched_rand(ctx, μ, sz, fixed_stream_size(μ))
 end
 function _combined_batched_rand(ctx::GenContext, μ::CombinedMeasure, sz::SizeLike, ::True)
-    A = _as_stream_batch(batched_rand_impl(ctx, μ.α, sz), μ.α)
-    B = _as_stream_batch(batched_rand_impl(ctx, μ.β, sz), μ.β)
+    A = _draw_stream_batch(batched_rand_impl(ctx, μ.α, sz), μ.α)
+    B = _draw_stream_batch(batched_rand_impl(ctx, μ.β, sz), μ.β)
     return _vcat_streams_as(ctx, (A, B), combinedmeasures(μ))
 end
 _combined_batched_rand(ctx::GenContext, μ::CombinedMeasure, sz::SizeLike, ::False) = _batched_rand_pointwise(ctx, μ, sz)

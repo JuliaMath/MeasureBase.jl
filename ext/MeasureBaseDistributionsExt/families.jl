@@ -609,6 +609,11 @@ end
 # are differentiable with respect to the shapes in all AD backends:
 
 const _GammaReparam = Union{Distributions.Chisq,Distributions.Erlang}
+const _BetaRatio = Union{Distributions.BetaPrime,Distributions.FDist}
+
+MeasureBase._symmetric_about_zero(
+    ::AsMeasure{<:Union{_GammaReparam,Distributions.InverseGamma,_BetaRatio}},
+) = static(false)
 
 @inline _as_gamma(d::Distributions.Chisq) = Gamma(Distributions.dof(d) / 2, 2; check_args = false)
 @inline _as_gamma(d::Distributions.Erlang) = Gamma(Distributions.shape(d), Distributions.scale(d); check_args = false)
@@ -657,7 +662,6 @@ end
 end
 
 # The beta shapes `(α, β)` and the weights `(a, b)` of the ratio:
-const _BetaRatio = Union{Distributions.BetaPrime,Distributions.FDist}
 @inline _beta_ratio_params(d::Distributions.BetaPrime) = (Distributions.params(d)..., 1, 1)
 @inline _beta_ratio_params(d::Distributions.FDist) = ((ν1, ν2) = Distributions.params(d); (ν1 / 2, ν2 / 2, ν1, ν2))
 
