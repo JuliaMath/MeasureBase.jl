@@ -35,8 +35,6 @@ jobs:
             ${{ runner.os }}-test-${{ env.cache-name }}-
             ${{ runner.os }}-test-
             ${{ runner.os }}-
-      - name: Install development dependency
-        run: julia --project=. .github/prepare-dev-deps.jl
       - uses: julia-actions/julia-buildpkg@v1
 
       # Breakage test
@@ -54,7 +52,7 @@ jobs:
             git checkout "$tag"
             echo "tag=$tag" >> "$GITHUB_OUTPUT"
           fi
-          julia --project=.. ../.github/check-downstream.jl
+          julia --project=. ../.github/check-downstream.jl
 
       - name: Record downstream result
         if: ${{ !cancelled() }}

@@ -49,6 +49,7 @@ makedocs(
     pages = [
         "Home" => "index.md",
         "Installation" => "installation.md",
+        "Migrating from 0.14" => "migration.md",
         "Tutorial" => "tutorial.md",
         "Implementing measures" => "implementing_measures.md",
         "Concepts" => "concepts.md",
