@@ -461,11 +461,17 @@ end
 
 checked_arg(μ::PowerMeasure, x::Any) = _throw_size_mismatch()
 
-massof(m::PowerMeasure) = _pwr_mass(massof(m.parent), size2length(pwr_size(m)))
+massof(m::PowerMeasure) = _pwr_mass(_float_cardinality(massof(m.parent)), size2length(pwr_size(m)))
 @inline _pwr_mass(mass, n::IntegerLike) = dynamic(mass)^dynamic(n)
 @inline _pwr_mass(mass::AbstractUnknownMass, n::IntegerLike) = iszero(n) ? 1.0 : mass
 # Unit masses stay static, independent of the dynamic exponent:
 @inline _pwr_mass(mass::StaticFloat64{1.0}, ::IntegerLike) = mass
+
+function _sampling_logmass(m::PowerMeasure)
+    n = dynamic(size2length(pwr_size(m)))
+    iszero(n) && return _logmass(massof(m))
+    return n * _sampling_logmass(m.parent)
+end
 
 _normalized_sampling_base(μ::PowerMeasure) = PowerMeasure(normalize(pwr_base(μ)), pwr_axes(μ))
 @inline _unweighted(μ::PowerMeasure) = powermeasure(_unweighted(pwr_base(μ)), pwr_axes(μ))

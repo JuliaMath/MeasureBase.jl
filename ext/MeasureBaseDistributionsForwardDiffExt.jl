@@ -22,8 +22,6 @@ end
 
 @inline MeasureBase._positive_finite(x::ForwardDiff.Dual) =
     MeasureBase._positive_finite(ForwardDiff.value(x))
-@inline MeasureBase._count_value(x::ForwardDiff.Dual) =
-    MeasureBase._count_value(ForwardDiff.value(x))
 
 @inline function MeasureBase._trafo_logcdf_impl(
     T::_PlainParams,

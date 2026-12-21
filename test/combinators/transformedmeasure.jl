@@ -267,6 +267,20 @@ end
     @test pushfwd(AffineMaps.Mul(2.0), StdNormal()).style isa AdaptRootMeasure
 end
 
+@testset "elementwise images of product marginals" begin
+    f = Base.BroadcastFunction(AffineMaps.Mul(0.1))
+    a = Counting(3:3)
+    y = 0.1 * 3
+    p = pushfwd(f, productmeasure((a, StdNormal()^2)))
+    @test logdensityof(p, (y, zeros(2))) ≈ -log(2π)
+    @test logdensities(p, ([y, nextfloat(y)], zeros(2, 2))) ≈ [-log(2π), -Inf]
+
+    q = pushfwd(f, mcombine(vcat, productmeasure((a = a, b = a)), StdNormal()))
+    @test logdensities(q, [y y; y nextfloat(y); 0 0]) ≈ [-log(2π) / 2, -Inf]
+    r = pushfwd(f, mcombine(vcat, mcombine(vcat, a, StdNormal())^2, StdNormal()))
+    @test logdensityof(r, [y, 0, y, 0, 0]) ≈ -3log(2π) / 2
+end
+
 @testset "precision of transformed draws" begin
     f = Base.BroadcastFunction(AffineMaps.Mul(0.1))
     a = Counting(3:3)

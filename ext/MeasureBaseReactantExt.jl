@@ -25,6 +25,10 @@ MeasureBase.insupportof(μ::MeasureBase.Lebesgue{<:Interval{L,R,<:TracedRNumber{
     _in_interval(μ.support, x)
 MeasureBase._is_real_variate_type(::Type{<:Reactant.RNumber{<:Real}}) = true
 MeasureBase._draw_numbertype(::Type{TracedRNumber{T}}) where {T} = T
+MeasureBase._count_image(f, k::TracedRNumber{<:AbstractFloat}) =
+    f(Reactant.TracedUtils.promote_to(TracedRNumber{Int}, k))
+MeasureBase._stream_atom(::Type{T}, k::TracedRNumber) where {T} =
+    Reactant.TracedUtils.promote_to(TracedRNumber{T}, k)
 # Concatenate traced vectors directly, avoiding scalar updates in mixed vcat.
 MeasureBase._join_stream(x::TracedRNumber, μ) = vcat(x)
 MeasureBase._convert_draw_array(::Type{TracedRNumber{T}}, X::AbstractArray{<:Any,N}) where {T,N} =

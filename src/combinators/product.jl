@@ -22,7 +22,25 @@ function Pretty.tile(μ::AbstractProductMeasure)
     result *= Pretty.literal(")")
 end
 
-massof(m::AbstractProductMeasure) = prod(massof, marginals(m))
+function massof(m::AbstractProductMeasure)
+    ms = marginals(m)
+    f = _mass_factor ∘ massof
+    if ms isa AbstractArray && !_is_host_array(ms)
+        # Device reductions need an explicit identity for a custom operator.
+        T = Base.promote_op(f, eltype(ms))
+        if isconcretetype(T) && T <: AbstractUnknownMass
+            return isempty(ms) ? static(1.0) : T()
+        end
+        p = mapreduce(f, _mul_mass, ms; init = one(T))
+    else
+        p = mapreduce(f, _mul_mass, ms)
+    end
+    return _recover_mass(m, p)
+end
+@inline _mul_mass(a, b) = _mass_factor(a * b)
+Base.reduce_empty(::typeof(_mul_mass), ::Type{T}) where {T} = one(T)
+_sampling_logmass(m::AbstractProductMeasure) = sum(_sampling_logmass, marginals(m))
+_normalizing_logmass(m::AbstractProductMeasure, mass) = _sampling_logmass(m)
 
 export marginals
 

@@ -115,15 +115,16 @@ function _check_merge_names(a, b)
 end
 
 @inline _generic_mcombine_impl_stage1(f_c::typeof(firstarg), α::AbstractMeasure, β::AbstractMeasure) =
-    _projection(f_c, α, β, α, massof(β))
+    _projection(f_c, α, β, α, β)
 @inline _generic_mcombine_impl_stage1(f_c::typeof(secondarg), α::AbstractMeasure, β::AbstractMeasure) =
-    _projection(f_c, α, β, β, massof(α))
+    _projection(f_c, α, β, β, α)
 
-@inline _projection(f_c, α, β, μ, mass::Real) = _mass_weighted(μ, mass)
-@inline _projection(f_c, α, β, μ, ::AbstractUnknownMass) = _generic_mcombine_impl_stage2(f_c, α, β)
-
-@inline _mass_weighted(μ, mass::Real) = weightedmeasure(log(mass), μ)
-@inline _mass_weighted(μ, ::StaticFloat64{1.0}) = μ
+@inline function _projection(f_c, α, β, kept, dropped)
+    mass = massof(dropped)
+    mass isa AbstractUnknownMass && return _generic_mcombine_impl_stage2(f_c, α, β)
+    mass isa StaticFloat64{1.0} && return kept
+    return weightedmeasure(_normalizing_logmass(dropped, mass), kept)
+end
 
 @inline function _generic_mcombine_impl_stage1(::typeof(tuple), α::AbstractMeasure, β::AbstractMeasure)
     productmeasure((α, β))
@@ -223,6 +224,15 @@ end
 
 @inline insupportof(μ::CombinedMeasure, ab) = NoFastInsupport{typeof(μ)}()
 
+testvalue(::Type{T}, μ::CombinedMeasure) where {T} =
+    _combine_variates(μ.f_c, testvalue(T, μ.α), testvalue(T, μ.β))
+
+# Concatenating two atomic references preserves their unit point masses.
+@inline function _root_kind(μ::CombinedMeasure{typeof(vcat)})
+    kind = _common_root_kind(combinedmeasures(μ))
+    return kind isa _AtomicRoot ? kind : _OtherRoot()
+end
+
 # A zero density need not exclude a boundary point. Resolve both component
 # supports before descending to their unmasked density definitions.
 function _relative_support(μ::CombinedMeasure, ab)
@@ -264,7 +274,9 @@ end
 @inline _vcat_flatsize(::SizeLike, b::NoMSpaceElementSize) = b
 @inline _vcat_flatsize(a::NoMSpaceElementSize, ::NoMSpaceElementSize) = a
 
-massof(μ::CombinedMeasure) = massof(μ.α) * massof(μ.β)
+massof(μ::CombinedMeasure) = _recover_mass(μ, _mass_factor(massof(μ.α)) * _mass_factor(massof(μ.β)))
+_sampling_logmass(μ::CombinedMeasure) = _add_logdensities(_sampling_logmass(μ.α), _sampling_logmass(μ.β))
+_normalizing_logmass(μ::CombinedMeasure, mass) = _sampling_logmass(μ)
 
 _normalized_sampling_base(μ::CombinedMeasure) = CombinedMeasure(μ.f_c, normalize(μ.α), normalize(μ.β))
 @inline _unweighted(μ::CombinedMeasure) = mcombine(μ.f_c, _unweighted(μ.α), _unweighted(μ.β))
@@ -466,6 +478,29 @@ end
 # bounds needed to convert traced counts, even in an all-integer subproduct.
 @inline _stream_eltype(x) = eltype(x)
 @inline _stream_eltype(xs::Tuple) = promote_type(map(_stream_eltype, xs)...)
+
+# Recover the type a flat draw uses before applying an elementwise map.
+# Atoms keep their own types until concatenation promotes the stream.
+@inline _stream_draw_type(μ::AbstractMeasure, T) = _stream_draw_type(typeof(μ), T)
+@inline _stream_draw_type(::Type, T) = T
+@inline _stream_draw_type(::Type{Dirac{X}}, T) where {X} = eltype(X)
+@inline _stream_draw_type(::Type{Counting{S}}, T) where {S<:Union{AbstractVector,AbstractSet}} = eltype(S)
+@inline _stream_draw_type(::Type{Counting{S}}, T) where {S<:Union{IntegerValues,BoundedInts}} = Int
+@inline _stream_draw_type(::Type{<:WeightedMeasure{R,M}}, T) where {R,M} = _stream_draw_type(M, T)
+@inline _stream_draw_type(::Type{<:NormalizedMeasure{M}}, T) where {M} = _stream_draw_type(M, T)
+@inline _stream_draw_type(::Type{<:PowerMeasure{M}}, T) where {M} = _stream_draw_type(M, T)
+@inline _stream_draw_type(::Type{<:CombinedMeasure{typeof(vcat),A,B}}, T) where {A,B} =
+    promote_type(_stream_draw_type(A, T), _stream_draw_type(B, T))
+@inline _stream_draw_type(::Type{<:Union{ProductMeasure{A},SuperpositionMeasure{A}}}, T) where {A<:AbstractArray} =
+    _stream_draw_type(eltype(A), T)
+@inline _stream_draw_type(::Type{<:Union{ProductMeasure{A},SuperpositionMeasure{A}}}, T) where {A<:Union{Tuple,NamedTuple}} =
+    promote_type(map(m -> _stream_draw_type(m, T), fieldtypes(A))...)
+@inline function _stream_draw_type(::Type{<:PushforwardMeasure{F,I,M}}, T) where {F,I,M}
+    _atomic_draw(M) || return T
+    S = _stream_draw_type(M, T)
+    Y = _applied_type(F, mspace_ndims(M) === 0 ? S : Vector{S})
+    return isconcretetype(Y) ? eltype(Y) : T
+end
 
 # An inner vcat has already joined its integers. During tracing only the
 # component bounds can establish that all of them fit the outer stream.

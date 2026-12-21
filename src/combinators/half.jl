@@ -69,6 +69,8 @@ logdensity_def(μ::Half, x) = logdensity_def(unhalf(μ), x)
 testvalue(::Type{T}, ::Half) where {T} = one(T)
 
 massof(μ::Half) = massof(unhalf(μ))
+_sampling_logmass(μ::Half) = _sampling_logmass(unhalf(μ))
+_normalizing_logmass(μ::Half, mass) = _normalizing_logmass(unhalf(μ), mass)
 
 # The fold doubles the upper half of the parent, the Stieltjes measure
 # functions scale with the mass of the parent. They build on the interval

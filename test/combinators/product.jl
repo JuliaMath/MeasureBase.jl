@@ -18,6 +18,9 @@ import Distributions
 @testset "products over arrays of marginals" begin
     stblrng() = StableRNG(789990641)
 
+    restricted = JLArray([restrict(>(0.0), StdNormal()), restrict(>(1.0), StdNormal())])
+    @test massof(ProductMeasure(restricted)) === MeasureBase.UnknownMass()
+
     @testset "struct array storage" begin
         P = productmeasure([pushfwd(Mul(s), StdNormal()) for s in (1.0, 2.0, 3.0)])
         mar = marginals(P)

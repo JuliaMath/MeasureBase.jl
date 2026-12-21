@@ -132,6 +132,21 @@ using JLArrays
     end
 
     @testset "elementwise pushforwards" begin
+        f = Base.BroadcastFunction(exp)
+        p = pushfwd(f, productmeasure((StdNormal(), StdNormal())))
+        t = transport_to(p, StdNormal()^2)
+        Y, ladjs = transports_with_ladj(t, fill(0.5, 2, 2, 2))
+        @test Y == fill((exp(0.5), exp(0.5)), 2, 2)
+        @test ladjs ≈ ones(2, 2)
+        q = pushfwd(f, productmeasure((a = StdNormal(), b = StdNormal()^2)))
+        s = transport_to(q, StdNormal()^3)
+        @test transports(s, zeros(3, 3)) == fill(s(zeros(3)), 3)
+        @test logdensityof(q, s(zeros(3))) ≈ -3log(2π) / 2
+        r = pushfwd(f, productmeasure((a = StdNormal(), b = StdNormal()))^2)
+        @test last(transports_with_ladj(transport_to(r, StdNormal()^4), fill(0.5, 4))) ≈ 2
+        X = StructArray((a = zeros(3), b = nestedview(zeros(2, 3))))
+        @test MeasureBase.batched_apply(f, X) == (a = ones(3), b = ones(2, 3))
+
         νe = pushfwd(Base.BroadcastFunction(exp), StdNormal()^3)
         @test MeasureBase.mspace_ndims(typeof(νe)) == 1
         Ye = exp.(randn(3, 4))

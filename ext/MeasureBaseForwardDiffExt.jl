@@ -6,6 +6,9 @@ using MeasureBase
 using MeasureBase: containsnan
 import ForwardDiff
 
+@inline MeasureBase._count_value(x::ForwardDiff.Dual) =
+    MeasureBase._count_value(ForwardDiff.value(x))
+
 function MeasureBase.containsnan(x::ForwardDiff.Dual)
     a = containsnan(x.value)
     b = containsnan(x.partials)

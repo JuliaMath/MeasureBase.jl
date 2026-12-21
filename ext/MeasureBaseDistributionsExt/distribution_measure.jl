@@ -136,6 +136,7 @@ end
 # Transformed atoms stay exact as well:
 @inline MeasureBase._atomic_draw(::Type{<:DistributionMeasure{<:Any,Discrete}}) = true
 @inline MeasureBase._integer_coordinates(m::DistributionMeasure{<:ArrayLikeVariate,Discrete}) = eltype(m.obj) <: Integer
+@inline MeasureBase._stream_draw_type(::Type{AsMeasure{D}}, T) where {D<:Distribution{<:ArrayLikeVariate,Discrete}} = eltype(D)
 
 # Constant RNGs (for test values) only draw floats, but Distributions'
 # samplers draw integer ranges and may reject constant draws forever, so
@@ -343,6 +344,12 @@ struct _UnitSphere end
 @inline MeasureBase.rootmeasure(m::AsMeasure{<:Distributions.DiscreteNonParametric}) = _atoms_root(m.obj)
 @inline _atoms_root(::Distributions.DiscreteNonParametric{<:Integer}) = Counting()
 @inline _atoms_root(d::Distributions.DiscreteNonParametric) = Counting(Distributions.support(d))
+
+@inline function MeasureBase._atom_candidate(m::AsMeasure{<:Distributions.DiscreteNonParametric}, x)
+    s = Distributions.support(m.obj)
+    eltype(s) <: Integer && return round(x)
+    return MeasureBase._nearest_sorted(s, x)
+end
 
 @inline function MeasureBase._atomic_preimage(m::AsMeasure{<:Distributions.DiscreteNonParametric}, f, y, x::AbstractFloat)
     s = Distributions.support(m.obj)

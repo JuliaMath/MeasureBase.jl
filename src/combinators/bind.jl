@@ -291,6 +291,49 @@ localmeasure(μ::SuperpositionMeasure{<:AbstractArray{<:Bind}}, x) = Superpositi
 
 const _BindBy{FC} = Bind{<:Any,<:AbstractMeasure,FC}
 
+const _JointBind = _BindBy{<:Union{typeof(tuple),typeof(vcat)}}
+const _BindImage{S} = _ElementwisePushfwd{<:_JointBind,S}
+
+# Resolve the conditional at the candidate primary atom. The localized
+# joint then checks the exact forward image in the full stream precision.
+function _bind_image_at(f, ν::_BindImage, y, outside)
+    μ = ν.origin
+    x = _apply_to_variate(ν.finv, y)
+    raw, b = _support_parts(μ.f_c, μ.α, x)
+    a = if _pushfwd_root(μ.α) isa True
+        _map_preimage(_atom_candidate, μ.α, raw)
+    else
+        raw
+    end
+    function evaluate()
+        β = _get_β_a(μ, a)
+        joint = mcombine(μ.f_c, transportmeasure(μ.α, a), transportmeasure(β, b))
+        return f(_local_pushfwd(ν, joint, ν.style), y)
+    end
+    return _select(_relative_support(μ.α, a), evaluate, () -> outside(x))
+end
+localmeasure(ν::_BindImage, y) = _bind_image_at(firstarg, ν, y, Returns(ν))
+logdensityof_impl(ν::_BindImage{_LocalRootMeasure}, y) =
+    _bind_image_at(logdensityof, ν, y, _ -> _neg_inf_logd(y))
+_relative_support(ν::_BindImage{_LocalRootMeasure}, y) =
+    _bind_image_at(_relative_support, ν, y, Returns(false))
+
+_pushfwd_preimage(ν::_BindImage{PushfwdRootMeasure}, y::Union{Tuple,AbstractVector{<:Number}}) =
+    _bind_image_at(_pushfwd_preimage, ν, y, identity)
+batched_logdensityof_impl(ν::_ElementwisePushfwd{<:_BindBy{typeof(vcat)},PushfwdRootMeasure}, Y) =
+    _map_variate_slices(logdensityof_impl, ν, Y, Val(1))
+
+for S in (_LocalRootMeasure, PushfwdRootMeasure)
+    @eval function batched_logdensityof_impl(
+        ν::_ElementwisePushfwd{<:_BindBy{typeof(tuple)},$S}, Y::Tuple{AbstractArray,AbstractArray}
+    )
+        ax = axes(first(Y))[Int(_stream_ndims(ν.origin.α)) + 1:end]
+        isempty(ax) && return logdensityof_impl(ν, Y)
+        _has_batch_axes(last(Y), ax) || _throw_bind_batch_axes()
+        map(i -> logdensityof_impl(ν, _batch_row(Y, i, length(ax))), CartesianIndices(ax))
+    end
+end
+
 @inline preferred_stdmeasure(::Type{<:Bind{<:Any,M}}) where {M} = preferred_stdmeasure(M)
 
 function _bind_tpm_sc_cat_lμabyxy(f_c, μ, xy)
@@ -333,21 +376,18 @@ end
 @inline _unweighted(μ::Bind) = mbind(_unweighted ∘ μ.f_β, _unweighted(μ.α), μ.f_c)
 
 # The mass of a bind is linear in the primary measure:
-massof(μ::Bind) = _recover_bind_mass(μ, _bind_mass(μ, μ.α))
-massof(μ::Bind{<:Returns}) = _recover_bind_mass(μ, massof(μ.α) * massof(asmeasure(μ.f_β.value)))
-_recover_bind_mass(μ, m) = m
-_recover_bind_mass(μ, m::AbstractFloat) =
-    _normal_bind_mass(m) ? m : exp(_sampling_logmass(μ))
-_normal_bind_mass(m) = isfinite(m) && m >= floatmin(typeof(m))
+massof(μ::Bind) = _recover_mass(μ, _bind_mass(μ, μ.α))
+massof(μ::Bind{<:Returns}) =
+    _recover_mass(μ, _mass_factor(massof(μ.α)) * _mass_factor(massof(asmeasure(μ.f_β.value))))
 _bind_mass(::Bind, ::AbstractMeasure) = UnknownMass()
-_bind_mass(μ::Bind, α::Dirac) = massof(_get_β_a(μ, α.x))
-_bind_mass(μ::Bind, α::WeightedMeasure) = exp(α.logweight) * _bind_mass(μ, α.base)
-_bind_mass(μ::Bind, α::NormalizedMeasure{<:Any,<:Real}) = exp(-α.logmass) * _bind_mass(μ, α.base)
+_bind_mass(μ::Bind, α::Dirac) = _mass_factor(massof(_get_β_a(μ, α.x)))
+_bind_mass(μ::Bind, α::WeightedMeasure) = _mass_factor(exp(α.logweight)) * _bind_mass(μ, α.base)
+_bind_mass(μ::Bind, α::NormalizedMeasure{<:Any,<:Real}) = _mass_factor(exp(-α.logmass)) * _bind_mass(μ, α.base)
 _bind_mass(μ::Bind, α::SuperpositionMeasure) = sum(Base.Fix1(_bind_mass, μ), α.components)
 
-_normalizing_logmass(μ::Bind, m::AbstractFloat) = _normal_bind_mass(m) ? log(m) : _sampling_logmass(μ)
+_normalizing_logmass(μ::Bind, m::AbstractFloat) = _normal_mass(m) ? log(m) : _sampling_logmass(μ)
 _sampling_logmass(μ::Bind) = _bind_logmass(μ, μ.α)
-_sampling_logmass(μ::Bind{<:Returns}) = _sampling_logmass(μ.α) + _sampling_logmass(asmeasure(μ.f_β.value))
+_sampling_logmass(μ::Bind{<:Returns}) = _add_logdensities(_sampling_logmass(μ.α), _sampling_logmass(asmeasure(μ.f_β.value)))
 _bind_logmass(::Bind, ::AbstractMeasure) = _logmass(UnknownMass())
 _bind_logmass(μ::Bind, α::Dirac) = _sampling_logmass(_get_β_a(μ, α.x))
 _bind_logmass(μ::Bind, α::AbstractWeightedMeasure) = _add_logweight(_logweight(α), _bind_logmass(μ, basemeasure(α)))
@@ -461,7 +501,7 @@ function batched_logdensityof_impl(μ::_BindBy{typeof(tuple)}, X::Tuple{Any,Any}
 end
 _bind_batch_ld(μ::Bind, ℓ_α::Number, a, b) = _bind_ld(ℓ_α, () -> logdensityof(_get_β_a(μ, a), b))
 function _bind_batch_ld(μ::Bind, ℓ_α::AbstractArray, X_α, X_β)
-    _has_batch_axes(X_β, axes(ℓ_α)) || throw(ArgumentError("Primary and secondary bind batches must have the same batch axes"))
+    _has_batch_axes(X_β, axes(ℓ_α)) || _throw_bind_batch_axes()
     B = ndims(ℓ_α)
     map(CartesianIndices(ℓ_α)) do i
         _bind_batch_ld(μ, ℓ_α[i], _batch_row(X_α, i, B), _batch_row(X_β, i, B))
@@ -469,6 +509,7 @@ function _bind_batch_ld(μ::Bind, ℓ_α::AbstractArray, X_α, X_β)
 end
 
 # The conditional variate can have leading dimensions of its own.
+@noinline _throw_bind_batch_axes() = throw(ArgumentError("Primary and secondary bind batches must have the same batch axes"))
 _has_batch_axes(X::Union{Tuple,NamedTuple}, ax) = all(x -> _has_batch_axes(x, ax), X)
 _has_batch_axes(X, ax) = ndims(X) >= length(ax) && axes(X)[end-length(ax)+1:end] == ax
 
@@ -493,11 +534,12 @@ end
 batched_logdensityof_impl(μ::_BindBy{typeof(vcat)}, x::AbstractVector) = _bind_ld_impl(vcat, μ, x)
 
 
-function rand_impl(ctx::_DrawSource, μ::Bind)
+rand_impl(ctx::_DrawSource, μ::Bind) = first(_bind_draw(ctx, μ))
+function _bind_draw(ctx, μ::Bind)
     a = _draw_component(ctx, μ.α)
     β = _get_β_a(μ, a)
     b = _draw_component(ctx, β)
-    return _combine_draws(ctx, μ.f_c, (μ.α, β), a, b)
+    return _combine_draws(ctx, μ.f_c, (μ.α, β), a, b), β
 end
 
 # The secondary measure depends on the primary variate, so batches are
@@ -506,16 +548,35 @@ batched_rand_impl(ctx::GenContext, μ::Bind, sz::SizeLike) = _batched_rand_point
 
 
 # The normalized joint law weights each primary atom by its secondary mass.
-function rand_impl(ctx::_DrawSource, ν::NormalizedMeasure{<:Bind})
+rand_impl(ctx::_DrawSource, ν::NormalizedMeasure{<:Bind}) = first(_bind_draw(ctx, ν))
+function _bind_draw(ctx, ν::NormalizedMeasure{<:Bind})
     μ = ν.base
     A = Core.Compiler.return_type(_draw_component, Tuple{typeof(ctx),typeof(μ.α)})
     α = _normalized_bind_primary(A, μ)
     a = _draw_component(ctx, α)
     β = normalize(_get_β_a(μ, a))
     b = _draw_component(ctx, β)
-    return _combine_draws(ctx, μ.f_c, (α, β), a, b)
+    return _combine_draws(ctx, μ.f_c, (α, β), a, b), β
 end
 batched_rand_impl(ctx::GenContext, ν::NormalizedMeasure{<:Bind}, sz::SizeLike) = _batched_rand_pointwise(ctx, ν, sz)
+
+# Only the sampled conditional tells us whether its image may be narrowed.
+const _BindPushforward = PushforwardMeasure{<:Any,<:Any,<:Union{Bind,NormalizedMeasure{<:Bind}}}
+function rand_impl(ctx::GenContext, ν::_BindPushforward)
+    μ, _ = _pwr_unwrap(ν.origin)
+    x, β = _bind_draw(ctx, ν.origin)
+    f = unwrap(ν.f)
+    y = _apply_to_variate(f, x)
+    if μ.f_c === tuple && f isa Base.BroadcastFunction
+        return _image_precision(ctx, μ.α, y[1]), _image_precision(ctx, β, y[2])
+    elseif μ.f_c === firstarg
+        return _image_precision(ctx, μ.α, y)
+    elseif μ.f_c !== secondarg && _atomic_draw(μ.α)
+        return y
+    end
+    return _image_precision(ctx, β, y)
+end
+batched_rand_impl(ctx::GenContext, ν::_BindPushforward, sz::SizeLike) = _batched_rand_pointwise(ctx, ν, sz)
 
 function _normalized_bind_primary(A, μ)
     _constant_kernel_mass(μ.f_β, A) && return normalize(μ.α)

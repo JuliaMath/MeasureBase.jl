@@ -7,6 +7,7 @@ import MeasureBase
 using Distributions: Normal, Poisson, Binomial, Beta, Dirichlet, MvNormal, Multinomial
 using Distributions: DiscreteNonParametric, logpdf, pdf
 using AffineMaps: Mul, Add
+import ForwardDiff
 using Random: Xoshiro
 using InverseFunctions: InverseFunctions, setinverse
 using IntervalSets
@@ -268,6 +269,39 @@ MeasureBase.logdensity_rel_def(r::_TiltedReference{0}, m::_QuadraticTilt, x) =
         @test logdensities(pushfwd(shift, P^2), images) ≈ [ℓ, -Inf]
         mixed = mcombine(vcat, P, StdNormal())
         z = [3.0, 0.25]
+        q = pushfwd(F, mixed)
+        @test ForwardDiff.derivative(t -> logdensityof(q, [f(3), t]), 0.05) ≈ -5
+        # A fixed atom determines the precision of the whole input vector.
+        g = Base.BroadcastFunction(scale)
+        singleton = pushfwd(g, mcombine(vcat, Counting(3:3), Dirac(1.0)))
+        exact = g([3.0, 1.0])
+        other = [wide, exact[2]]
+        @test logdensities(singleton, hcat(exact, other)) == [0, -Inf]
+        @test logdensity_rel(singleton, Dirac(exact), exact) == 0
+        @test logdensityof(singleton + Dirac(other), other) == 0
+        @test isnan(logdensity_rel(singleton, singleton, other))
+        for sibling in (pushfwd(Mul(1.0), Counting(1:1)), Dirac(1.0) + Dirac(2.0))
+            atoms = pushfwd(g, mcombine(vcat, Counting(3:3), sibling))
+            @test logdensities(atoms, hcat(exact, other)) == [0, -Inf]
+        end
+        combined = mcombine(vcat, Counting(3:3), Dirac(1.0))
+        structured = pushfwd(g, productmeasure((combined, StdNormal())))
+        @test logdensities(structured, (hcat(exact, other), zeros(2))) ≈ [logpdf(Normal(), 0.0), -Inf]
+        n = Int(maxintfloat(Float32)) + 1
+        widecount = pushfwd(g, mcombine(vcat, Counting(n:n), Dirac(1f0)))
+        @test logdensityof(widecount, g([Float64(n), 1.0])) == 0
+        small = pushfwd(g, mcombine(vcat, Counting(3:3), Dirac(1f0)))
+        narrow = Float64.(g(Float32[3, 1]))
+        @test logdensities(small, hcat(narrow, nextfloat.(narrow))) == [0, -Inf]
+        finite = mcombine(vcat, Counting([0.1]), StdNormal())
+        @test logdensityof(pushfwd(Add([0.2, 0.5]), finite), [0.1 + 0.2, 0.5]) ≈ logpdf(Normal(), 0.0)
+        point = mcombine(vcat, Dirac([0.1, 0.2]), StdNormal())
+        @test logdensityof(pushfwd(F, point), F([0.1, 0.2, 0.0])) ≈ logpdf(Normal(), 0.0)
+        shifted = pushfwd(Add([0.4, 0.0]), mcombine(vcat, Counting(1:1), StdNormal()))
+        @test ForwardDiff.derivative(t -> logdensityof(shifted, [1.4, t]), 0.25) ≈ -0.25
+        # The two count images must come from the same input precision.
+        line = pushfwd(g, mcombine(vcat, P^2, StdNormal()))
+        @test logdensityof(line, [wide, scale(3.0), 0.0]) == -Inf
         for g in (Base.BroadcastFunction(scale), Mul([0.1 0.0; 0.0 0.2]))
             @test logdensityof(pushfwd(g, mixed), g(z)) ≈ logdensityof(mixed, z)
         end
@@ -406,4 +440,41 @@ MeasureBase.logdensity_rel_def(r::_TiltedReference{0}, m::_QuadraticTilt, x) =
             @test logdensityof(image, y) ≈ logpdf(Normal(), 0.5)
         end
     end
+end
+
+@testset "affine images of mixed streams" begin
+    atoms = asmeasure(DiscreteNonParametric([0.1, 0.2], [0.2, 0.8]))
+    for (a, x, f, ℓ) in (
+        (Counting(1:1), 1.0, Add([0.4, 0.0]), 0.0),
+        (Dirac(0.1), 0.1, Mul([0.1 0.0; 0.0 0.2]), 0.0),
+        (atoms, 0.1, Mul([0.1 0.05; 0.0 0.2]), log(0.2)),
+        (Dirac(0.1), 0.1, Mul([0.1 0.05; 0.2 0.3]), 0.0),
+    )
+        q = pushfwd(f, mcombine(vcat, a, StdNormal()))
+        y = f([x, 0.25])
+        w = [nextfloat(y[1]), y[2]]
+        expected = ℓ + logpdf(Normal(), 0.25)
+        @test logdensityof(q, y) ≈ expected
+        @test logdensityof(q, w) == -Inf
+        @test logdensities(q, hcat(y, w)) ≈ [expected, -Inf]
+    end
+
+    A = [0.1 0.05; 0.2 0.3]
+    q = pushfwd(Mul(A), mcombine(vcat, Dirac(0.1), StdUniform()))
+    y = A * [0.1, 1.0]
+    @test logdensityof(q, y) == 0
+    @test logdensities(q, hcat(y, y)) == [0, 0]
+
+    A = [1.0 0.3 0.1; 0 0.1 0; 0 0 1]
+    q = pushfwd(Mul(A), mcombine(vcat, Dirac(1.0), StdNormal()^2))
+    y = A * [1.0, -3.0, 0.0]
+    @test logdensityof(q, y) ≈ logpdf(Normal(), -3.0) + logpdf(Normal(), 0.0)
+
+    a = mcombine(vcat, Counting(0:0), StdNormal())
+    A = [1.0 1 0 0; 0 0.1 0 0; 0 0 1 1; 0 0 0 0.1]
+    q = pushfwd(Mul(A), mcombine(vcat, a, a))
+    @test logdensityof(q, A * [0.0, 0.1, 0.0, 0.1]) ≈ 2logpdf(Normal(), 0.1)
+
+    q = pushfwd(Mul(Float32[0.1 0; 0 1]), mcombine(vcat, Counting(3:3), Dirac(1.0)))
+    @test logdensities(q, [0.1f0 * 3.0 Float64(0.1f0 * 3); 1.0 1.0]) == [0, -Inf]
 end

@@ -69,6 +69,14 @@ end
 @inline _atom_free(J::MeasureJoin) = all(_atom_free, J.roots)
 @inline _pushfwd_root(J::MeasureJoin) = _any_pushfwd_root(J.roots)
 
+# A finite join of point masses behaves like a finite counting support.
+const _PointJoin = MeasureJoin{<:Union{Tuple{Vararg{Dirac{<:Real}}},AbstractArray{<:Dirac{<:Real}}}}
+_nearest_atom(J::_PointJoin, x) = argmin(a -> abs(a.x - x), J.roots).x
+function _lattice_preimage(J::_PointJoin, f, y, x)
+    a = _nearest_atom(J, x)
+    return _select(f(a) == y, Returns(a), () -> oftype(x, NaN))
+end
+
 @doc raw"""
     struct SuperpositionMeasure{NT} <: AbstractMeasure
         components :: NT
@@ -100,7 +108,7 @@ end
 Adapt.adapt_structure(to, μ::SuperpositionMeasure) = SuperpositionMeasure(map(c -> Adapt.adapt(to, c), μ.components))
 Adapt.adapt_structure(to, J::MeasureJoin) = MeasureJoin(map(r -> Adapt.adapt(to, r), J.roots))
 
-massof(m::SuperpositionMeasure) = sum(massof, m.components)
+massof(m::SuperpositionMeasure) = sum(_float_cardinality ∘ massof, m.components)
 
 function Pretty.tile(d::SuperpositionMeasure)
     result = Pretty.literal("SuperpositionMeasure(")
@@ -221,7 +229,6 @@ function _component_masses(μ::SuperpositionMeasure)
 end
 
 _normalizing_logmass(μ::SuperpositionMeasure, mass) = _sampling_logmass(μ)
-_sampling_logmass(μ::WeightedMeasure) = μ.logweight + _sampling_logmass(μ.base)
 _sampling_logmass(μ::SuperpositionMeasure) = _logsumexp_components(map(_sampling_logmass, values(μ.components)))
 function _sampling_logmass(μ)
     m = massof(μ)

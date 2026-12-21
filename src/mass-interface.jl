@@ -94,8 +94,25 @@ masses.
 """
 massof(::AbstractMeasure) = UnknownMass()
 
+# Fixed-width cardinalities can wrap before normalization sees the product.
+@inline _float_cardinality(m) = m
+@inline _float_cardinality(m::Union{Integer,StaticInteger}) = float(dynamic(m))
+
+# A factor may underflow even if the final product or sum is normal.
+# Propagate that loss through the reduction and recompute in log space.
+@inline _mass_factor(m) = _float_cardinality(m)
+@inline _mass_factor(m::AbstractFloat) = ifelse(m < floatmin(typeof(m)), oftype(m, NaN), m)
+
+# Opposing weights can have a representable product even when a factor
+# overflows or underflows. Keep the ordinary path for well-scaled masses.
+@inline _normal_mass(m) = isfinite(m) & (m > zero(m))
+@inline _normal_mass(m::AbstractFloat) = isfinite(m) && m >= floatmin(typeof(m))
+@inline _recover_mass(μ, m) = m
+@inline _recover_mass(μ, m::Union{StaticFloat64,Rational}) = m
+@inline _recover_mass(μ, m::Real) = _select(_normal_mass(m), Returns(m), () -> exp(_sampling_logmass(μ)))
+
 # The log of a known mass, densities that involve unknown masses are unknown:
-@inline _logmass(mass::Real) = log(dynamic(mass))
+@inline _logmass(mass::Union{Real,StaticInteger}) = log(dynamic(mass))
 @noinline _logmass(::AbstractUnknownMass) =
     throw(ArgumentError("Density depends on a measure of unknown mass"))
 

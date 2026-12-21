@@ -16,6 +16,7 @@ using MeasureBase: StdNormal, StdUniform, StdExponential, StdLogistic, Lebesgue,
 using MeasureBase: logdensities, logdensity_rel, weightedmeasure, superpose, restrict, mintegrate_exp
 using MeasureBase: mcombine, batched_rand_impl, GenContext, likelihoodof, truncate
 using IntervalSets: (..), Interval
+using AffineMaps: Add, Mul
 using StructArrays: StructArray
 using Statistics: mean
 using ArraysOfArrays: VectorOfSimilarVectors, sliced, flatview
@@ -469,6 +470,14 @@ _plain(x::Number) = Float64(x)
         # A product must keep its count bounds until the full stream is
         # promoted. Powers interleave the fields of each variate.
         poisson = asmeasure(Poisson(2.0))
+        scale = Base.BroadcastFunction(Mul(0.1))
+        for origin in (poisson^2, mcombine(vcat, poisson, poisson), mcombine(vcat, poisson, StdNormal()))
+            image = pushfwd(scale, origin)
+            y = scale([3.0, 4.0])
+            test_traced(Y -> logdensities(image, Y), hcat(y, [nextfloat(y[1]), y[2]]))
+        end
+        shifted = pushfwd(Add([0.4, 0.0]), mcombine(vcat, poisson, StdNormal()))
+        test_traced(Y -> logdensities(shifted, Y), [1.4 nextfloat(1.4); 0.5 0.5])
         pair = productmeasure((poisson, StdNormal()))
         counts = productmeasure((p = poisson, n = Counting(11:20)))
         for left in (pair, counts^2, mcombine(vcat, poisson, Counting(11:20)))

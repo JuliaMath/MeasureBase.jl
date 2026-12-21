@@ -295,6 +295,42 @@ MeasureBase.tpmeasure_split_combined(::_SwapCombine, α::AbstractMeasure, ba::Tu
         @test_throws ArgumentError logdensity_rel(unknown, shifted, 0.0)
     end
 
+    @testset "transformed bind atoms" begin
+        scale = Base.BroadcastFunction(Mul(0.1))
+        count = Counting(3:3)
+        for (μ, i) in ((mbind(n -> StdNormal()^Int(n), count, vcat), 1),
+                       (mbind(_ -> count, StdNormal(), vcat), 2))
+            ν = pushfwd(scale, μ)
+            y = rand(stblrng(), Float32, ν)
+            @test y[i] == 0.1 * 3
+            z = deleteat!(copy(y), i) ./ 0.1
+            ℓ = -(length(z) * log(2π) + sum(abs2, z)) / 2
+            @test logdensityof(ν, y) ≈ ℓ
+            @test logdensity_rel(ν, ν, y) == 0
+            other = copy(y)
+            other[i] = nextfloat(y[i])
+            @test logdensities(ν, hcat(y, other)) ≈ [ℓ, -Inf]
+            @test isnan(logdensity_rel(ν, ν, other))
+        end
+        joint = pushfwd(scale, mbind(_ -> count, StdNormal(), tuple))
+        a, b = rand(stblrng(), Float32, joint)
+        @test a === Float32(0.1 * rand(stblrng(), Float32, StdNormal()))
+        @test b == 0.1 * 3
+        @test logdensities(joint, ([0.0, 0.0], [b, nextfloat(b)])) ≈ [-log(2π) / 2, -Inf]
+
+        primary = mbind(Returns(StdNormal()), count^2, vcat)
+        carried = pushfwd(scale, primary, PushfwdRootMeasure())
+        y = scale([3.0, 3.0, 0.0])
+        @test logdensities(carried, hcat(y, y)) ≈ fill(-log(2π) / 2, 2)
+        narrow = Base.BroadcastFunction(Mul(0.1f0))
+        @test logdensityof(pushfwd(narrow, primary), narrow([3., 3., 0.])) ≈ -log(2π) / 2
+        vector = pushfwd(Base.BroadcastFunction(exp), mbind(Returns(StdNormal()^2), count, tuple))
+        @test logdensityof(vector, (exp(3.0), ones(2))) ≈ -log(2π)
+        finite = mbind(x -> (1 + x) * Dirac(x), Dirac(1) + Dirac(3), tuple)
+        image = normalize(pushfwd(scale, finite))
+        @test densityof(image, (0.1 * 3, 0.1 * 3)) ≈ 2 / 3
+    end
+
     @testset "conditional exclusion at a singular primary" begin
         singular = mintegrate_exp(x -> -log(abs(x)) / 2, StdUniform())
         b = mbind(Returns(StdUniform()), singular, tuple)
@@ -397,6 +433,11 @@ MeasureBase.tpmeasure_split_combined(::_SwapCombine, α::AbstractMeasure, ba::Tu
             draws = rand(Xoshiro(981), normalize(b)^4096)
             @test count(==((1, 1)), draws) / length(draws) ≈ prob atol = 0.04
         end
+        # The first atom's weight underflows before its kernel restores it.
+        prior = superpose(weightedmeasure(-800.0, D(1)), weightedmeasure(-100.0, D(2)))
+        joint = mbind(x -> weightedmeasure(x == 1 ? 700.0 : 0.0, D(0)), prior, tuple)
+        @test massof(joint) ≈ 2 * exp(-100)
+        @test logdensityof(normalize(joint), (1, 0)) ≈ -log(2)
         for w in (-Inf, Inf)
             bad = mbind(a -> weightedmeasure(w, D(a)), D(0) + D(1), tuple)
             @test_throws ArgumentError normalize(bad)

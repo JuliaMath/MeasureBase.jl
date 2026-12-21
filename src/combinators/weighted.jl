@@ -80,7 +80,13 @@ end
 @inline stream_ndims(::Type{<:WeightedMeasure{<:Any,M}}) where {M} = stream_ndims(M)
 @inline fixed_stream_size(::Type{<:WeightedMeasure{<:Any,M}}) where {M} = fixed_stream_size(M)
 
-massof(w::WeightedMeasure) = exp(w.logweight) * massof(w.base)
+function massof(w::WeightedMeasure)
+    m = massof(w.base)
+    m isa AbstractUnknownMass && return exp(w.logweight) * m
+    return exp(_add_logweight(w.logweight, _normalizing_logmass(w.base, m)))
+end
+_normalizing_logmass(μ::WeightedMeasure, mass) = _sampling_logmass(μ)
+_sampling_logmass(μ::WeightedMeasure) = _add_logweight(μ.logweight, _sampling_logmass(μ.base))
 
 localmeasure(μ::WeightedMeasure, x) = WeightedMeasure(μ.logweight, localmeasure(μ.base, x))
 

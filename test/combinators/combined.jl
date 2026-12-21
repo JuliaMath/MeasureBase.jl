@@ -9,6 +9,7 @@ using OneTwoMany: firstarg, secondarg
 using MeasureBase
 using MeasureBase: StdExponential, StdLogistic, StdNormal, StdUniform
 using MeasureBase: mcombine, mbind, productmeasure, transport_to, pushfwd, superpose, restrict, massof
+using MeasureBase: normalize, weightedmeasure
 using StructArrays: StructArray
 using AffineMaps: Mul
 import Distributions
@@ -46,10 +47,32 @@ import Distributions
             @test logdensityof(p, 0.5) == -Inf
         end
         @test massof(mcombine(firstarg, 2D(0.0), 3D(1.0))) ≈ 6
+        for w in (-103f0, -110f0, 1000.0)
+            a, b = weightedmeasure(-w, D(0.0)), weightedmeasure(w, StdNormal())
+            p = mcombine(firstarg, a, b)
+            @test massof(p) ≈ massof(mcombine(vcat, a, b)) ≈ 1
+            @test logdensityof(p, 0.0) == 0 && logdensity_rel(p, StdNormal(), 0.0) == Inf
+        end
+        # A subnormal factor times a large factor can have a normal result.
+        a, b = weightedmeasure(-744.0, D(0.0)), weightedmeasure(700.0, StdNormal())
+        @test massof(mcombine(vcat, a, b)) ≈ massof(mbind(_ -> b, a, tuple)) ≈ exp(-44)
         # Unknown masses give unknown projections without densities:
         p = mcombine(firstarg, StdNormal(), restrict(>(0), StdNormal()))
         @test massof(p) isa MeasureBase.UnknownMass
         @test_throws ArgumentError logdensityof(p, 0.3)
+    end
+
+    @testset "common weight inside a combination" begin
+        z = StdNormal()
+        mix(w) = superpose(
+            mcombine(vcat, weightedmeasure(w, Dirac(1.0)), z),
+            weightedmeasure(w, mcombine(vcat, Dirac(2.0), z)),
+        )
+        for w in (-1000.0, 1000.0)
+            s = mix(w)
+            @test logdensityof(normalize(s), [1.0, 0.0]) ≈ logdensityof(z, 0.0) - log(2)
+            @test rand(Xoshiro(42), s^32) == rand(Xoshiro(42), mix(0.0)^32)
+        end
     end
 
     @testset "mcombine of products" begin

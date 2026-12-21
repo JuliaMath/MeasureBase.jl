@@ -190,7 +190,7 @@ end
 end
 
 # The image of a test value of the origin:
-_testvalue_image(ν::PushforwardMeasure) = ν.f(testvalue(ν.origin))
+_testvalue_image(ν::PushforwardMeasure) = _apply_to_variate(ν.f, testvalue(ν.origin))
 
 # Flat variate sizes known without evaluating `f`:
 @inline _known_flatsize(::PushforwardMeasure, sz::SizeLike) = sz
@@ -231,6 +231,9 @@ end
 @inline _pushfwd_point_ld(f::F, ν, x, ::NoMSpaceElementSize) where {F} = f(ν, x)
 # Nested variates of elementwise pushforwards via their flat storage:
 @inline _point_ld(f::F, ν::_ElementwisePushfwd, y::AbstractArray{<:AbstractArray}) where {F} = _point_ld(f, ν, _flat_batch(y))
+@inline function _point_ld(f::F, ν::_ElementwisePushfwd, y::AbstractArray{<:Union{Tuple,NamedTuple}}) where {F}
+    _point_result(_materialize(_batched_kernel(f, ν, _flat_batch(y))), ν)
+end
 
 const _NonBijectivePusfwdMeasure{M,S<:PushFwdStyle} = Union{
     PushforwardMeasure{<:Any,<:NoInverse,M,S},
@@ -301,6 +304,9 @@ end
     return _combine_logd_with_ladj(logdensityof(ν.origin, x), inv_ladj)
 end
 @inline logdensity_def(ν::PushforwardMeasure{F,I,M,<:AdaptRootMeasure}, y) where {F,I,M} = logdensityof_impl(ν, y)
+@inline function logdensityof_impl(ν::_ElementwisePushfwd{M,AdaptRootMeasure}, y::Union{Tuple,NamedTuple}) where {M}
+    _point_result(logdensities(ν, y), ν)
+end
 
 # Pushforwards that push the root measure forward have the pushforward of
 # the base measure of their origin as their base measure:
@@ -316,29 +322,63 @@ end
     flat === y && return _apply_to_variate(ν.finv, y)
     return _pushfwd_preimage(ν, flat)
 end
-@inline function _pushfwd_preimage(ν::_ElementwisePushfwd{M,PushfwdRootMeasure}, y::Union{Tuple,AbstractArray{<:Number}}) where {M}
+@inline function _pushfwd_preimage(ν::_ElementwisePushfwd{M,PushfwdRootMeasure}, y::Union{Tuple,NamedTuple,AbstractArray{<:Number}}) where {M}
     _elementwise_preimage(ν.origin, ν.f.f, ν.finv.f, y)
 end
-@inline function _elementwise_preimage(origin, f, finv, y, mixed = false)
-    # A broadcast acts on each scalar atom independently, also in flat batches.
-    μ, _ = _pwr_unwrap(origin)
-    function preimage(m, t)
-        x = finv(t)
-        atom = _atomic_preimage(m, f, t, x)
-        # A mixed stream can promote the input before mapping it. An outer
-        # stream can then widen the image. Accept only exact forward matches.
-        if mixed && atom isa AbstractFloat && isnan(atom)
-            return _promoted_preimage(m, f, t, x, typeof(t))
-        end
-        return atom
+@inline function _elementwise_preimage(origin, f, finv, y)
+    scalar(m, t) = _atomic_preimage(m, f, t, finv(t))
+    stream(m, t) = _stream_preimage(m, f, finv, t)
+    return _map_preimage(scalar, origin, y, false, stream)
+end
+
+@inline function _stream_preimage(origin, f, finv, y)
+    T = _draw_numbertype(eltype(y))
+    S = _stream_draw_type(origin, isconcretetype(T) ? typeof(_count_value(zero(T))) : T)
+    if !(S <: AbstractFloat)
+        return _map_preimage((m, t) -> _atomic_preimage(m, f, t, finv(t)), origin, y)
     end
-    if origin isa ProductMeasure{<:Tuple} && all(m -> _stream_ndims(m) isa StaticInteger{0}, marginals(μ))
+    x = _stream_preimage(origin, f, finv, y, S)
+    if T === Float64 && S <: Union{Float16,Float32}
+        # Concatenation widens even a fixed stream if a count would change.
+        _values_known(x) && !any(isnan, x) && return x
+        wide = _stream_inverse(origin, f, finv, y, Float64)
+        changed = any(k -> isfinite(k) & (_stream_atom(S, k) != k), wide; dims = 1)
+        widened = any(isnan, x; dims = 1) .& changed
+        return ifelse.(widened, wide, x)
+    end
+    return x
+end
+
+# An outer stream can widen the image. Try only precisions the source
+# can draw, and require a common precision for every atom in a variate.
+@inline function _stream_preimage(origin, f, finv, y, ::Type{T}) where {T}
+    x = _stream_inverse(origin, f, finv, y, T)
+    T === Float64 || T === Float32 || return x
+    S = _stream_draw_type(origin, T === Float64 ? Float32 : Float16)
+    S === T && return x
+    _values_known(x) && !any(isnan, x) && return x
+    narrow = _stream_preimage(origin, f, finv, y, S)
+    return ifelse.(any(isnan, x; dims = 1), narrow, x)
+end
+@inline function _stream_inverse(origin, f, finv, y, ::Type{T}) where {T}
+    image(k) = f(_stream_atom(T, k))
+    return _map_preimage((m, t) -> _atomic_preimage(m, image, t, finv(t)), origin, y)
+end
+@inline _stream_atom(::Type{T}, k) where {T} = convert(T, k)
+
+# Restore marginal layouts before checking each scalar image. A flat
+# stream must return in the same order, including powers of products.
+@inline function _map_preimage(preimage, origin, y, mixed = false, stream = nothing)
+    μ, _ = _pwr_unwrap(origin)
+    if μ isa ProductMeasure{<:Union{Tuple,NamedTuple}}
         if y isa AbstractArray
-            _check_stream_length(μ, y, static(true))
-            y = _stream_batch(μ, y)
+            fixed_stream_size(μ) isa True || return broadcast(Base.Fix1(preimage, nothing), y)
+            _check_stream_length(origin, y, static(true))
+            fields = _stream_batch(μ, _reshape_consumed(y, (_fixed_stream_length(μ), _pwr_dims(origin)...)))
+            return _as_stream_batch(_map_preimage(preimage, μ, fields, false, stream), origin)
         end
         _check_marginal_count(marginals(μ), y)
-        return map((m, t) -> broadcast(Base.Fix1(preimage, m), t), marginals(μ), y)
+        return map((m, t) -> _map_preimage(preimage, m, t, false, stream), marginals(μ), y)
     elseif μ isa ProductMeasure{<:AbstractArray}
         mar = marginals(μ)
         if _static_ndims_of(stream_ndims(eltype(mar))) isa StaticInteger{0}
@@ -347,41 +387,34 @@ end
             X = _materialize(_marginal_broadcast(preimage, mar, Y))
             return mixed ? reshape(X, size(y)) : X
         end
-    elseif _stream_ndims(μ) isa StaticInteger{0} && _pushfwd_root(μ) isa True
+    elseif μ isa Dirac{<:AbstractArray{<:Number}}
+        Y = mixed ? _stream_batch(origin, y) : y
+        X = broadcast((a, t) -> preimage(Dirac(a), t), μ.x, Y)
+        return mixed ? reshape(X, size(y)) : X
+    elseif _stream_ndims(μ) isa StaticInteger{0}
         return broadcast(Base.Fix1(preimage, μ), y)
-    elseif _integer_lattice(μ)
-        return broadcast(Base.Fix1(preimage, Counting()), y)
-    elseif μ isa CombinedMeasure{typeof(vcat)} && fixed_stream_size(μ) isa True &&
-            _pushfwd_root(μ) isa True
-        a, b = _batched_split(y, _fixed_stream_length(μ.α))
-        function part(m, t)
-            x = _elementwise_preimage(m, f, finv, t, true)
-            return x isa Tuple ? _as_stream_batch(x, m) : x
-        end
-        return vcat(part(μ.α, a), part(μ.β, b))
+    elseif μ isa CombinedMeasure{typeof(vcat)} && fixed_stream_size(μ) isa True
+        isnothing(stream) || return stream(origin, y)
+        Y = mixed ? _reshape_consumed(y, (_fixed_stream_length(μ), _pwr_dims(origin)...)) : y
+        a, b = _batched_split(Y, _fixed_stream_length(μ.α))
+        X = vcat(_map_preimage(preimage, μ.α, a, true), _map_preimage(preimage, μ.β, b, true))
+        return mixed ? reshape(X, size(y)) : X
     end
-    return broadcast(finv, y)
+    m = _integer_coordinates(μ) ? Counting() : nothing
+    return broadcast(Base.Fix1(preimage, m), y)
 end
 
-@inline function _promoted_preimage(m, f, t, x, ::Type{T}) where {T}
-    atom = _atomic_preimage(m, k -> f(convert(T, k)), t, x)
-    if isnan(atom)
-        if T === Float64 && Float32(t) == t
-            return _promoted_preimage(m, f, t, x, Float32)
-        elseif T === Float32 && Float16(t) == t
-            return _promoted_preimage(m, f, t, x, Float16)
-        end
-    end
-    return atom
-end
 @inline _atomic_preimage(μ, f, y, x) = x
-@inline function _atomic_preimage(μ, f, y, x::AbstractFloat)
+@inline function _atomic_preimage(μ, f, y, x::Number)
+    μ === nothing && return x
+    _draw_numbertype(typeof(_count_value(x))) <: AbstractFloat || return x
     origin = localmeasure(μ, x)
     _has_basemeasure(typeof(origin)) || return x
     return _lattice_preimage(rootmeasure(origin), f, y, x)
 end
 @inline _lattice_preimage(root, f, y, x) = x
-@inline _lattice_preimage(root::Dirac, f, y, x) = f(root.x) == y ? root.x : oftype(x, NaN)
+@inline _lattice_preimage(root::Dirac, f, y, x) =
+    _select(f(root.x) == y, Returns(root.x), () -> oftype(x, NaN))
 @inline function _lattice_preimage(root::Counting, f, y, x)
     s = root.support
     s isa AbstractRange{<:Real} && return _sorted_preimage(s, f, y, x, step(s) < 0)
@@ -402,6 +435,26 @@ end
 end
 
 const _IntegerCounting = Counting{<:Union{IntegerValues,BoundedInts,AbstractRange{<:Integer},AbstractSet{<:Integer},AbstractVector{<:Integer}}}
+
+# Coupled maps need a candidate before they can check the exact forward image.
+@inline _atom_candidate(m, x) = _has_basemeasure(typeof(m)) ? _nearest_atom(rootmeasure(m), x) : x
+@inline _nearest_atom(root, x) = x
+@inline _nearest_atom(root::Dirac, x) = root.x
+@inline _nearest_atom(::_IntegerCounting, x) = round(x)
+function _nearest_atom(root::Counting, x)
+    s = root.support
+    s isa AbstractRange{<:Real} && return _nearest_sorted(s, x, step(s) < 0)
+    s isa Union{AbstractVector{<:Real},AbstractSet{<:Real}} && !isempty(s) || return x
+    return argmin(a -> abs(a - x), s)
+end
+function _nearest_sorted(s, x, rev = false)
+    isempty(s) && return x
+    i = searchsortedfirst(s, x; rev)
+    i == firstindex(s) && return first(s)
+    i > lastindex(s) && return last(s)
+    return abs(s[i] - x) < abs(s[i - 1] - x) ? s[i] : s[i - 1]
+end
+
 @inline function _integer_lattice(origin)
     μ, _ = _pwr_unwrap(origin)
     if μ isa CombinedMeasure{typeof(vcat)}
@@ -413,15 +466,19 @@ const _IntegerCounting = Counting{<:Union{IntegerValues,BoundedInts,AbstractRang
 end
 @inline _integer_coordinates(μ) = μ isa _IntegerCounting
 @inline function _lattice_preimage(root::_IntegerCounting, f, y, x)
-    k = round(x)
+    k = round(_count_value(x))
     # Only an exact forward image carries mass, including when the inverse
     # rounds a neighboring target value to an integer.
-    insupportof(root, k) || return oftype(x, NaN)
-    # A flat stream may widen the image of an integer before inversion.
+    missing = oftype(k, NaN)
+    return _select(insupportof(root, k), () -> ifelse(_count_image(f, k) == _count_value(y), k, missing), Returns(missing))
+end
+
+# Reapply the map to a count, even if a surrounding stream widened its image.
+@inline function _count_image(f, k)
     if typemin(Int) <= k <= typemax(Int) && applicable(f, Int(k))
-        return f(Int(k)) == y ? k : oftype(x, NaN)
+        return f(Int(k))
     end
-    return f(k) == y ? k : oftype(x, NaN)
+    return f(k)
 end
 
 # Pushforwards by elementwise functions evaluate densities over flat
@@ -444,14 +501,24 @@ end
 end
 @inline _batched_pushfwd_preimage(ν, Y, ::StaticInteger{0}) = broadcast(Base.Fix1(_pushfwd_preimage, ν), Y)
 
-function _elementwise_pushfwd_ld(f::F, ν::PushforwardMeasure, Y, k::StaticInteger) where {F}
+function _elementwise_pushfwd_ld(f::F, ν::PushforwardMeasure, Y, ::StaticInteger) where {F}
     f_inv = ν.finv.f
-    ℓ = _batched_kernel(f, ν.origin, broadcast(f_inv, Y))
-    ladj = sum_leading_dims(broadcast(_LadjOf(f_inv), Y), k)
+    ℓ = _batched_kernel(f, ν.origin, _numberwise(f_inv, Y))
+    ladj = _elementwise_ladj(_LadjOf(f_inv), ν.origin, Y)
     return _lazy_combine_ladj(ℓ, ladj)
 end
 function _elementwise_pushfwd_ld(f::F, ν::PushforwardMeasure, Y, ::NoMSpaceElementSize) where {F}
     _default_batched_kernel(f, ν, Y, _stream_ndims(ν))
+end
+
+# Each field has its own variate dimensions, followed by any power axes.
+@inline _elementwise_ladj(g, μ, Y) = sum_leading_dims(broadcast(g, Y), _stream_ndims(μ))
+@inline _elementwise_ladj(g, μ, y::Number) = g(y)
+@inline function _elementwise_ladj(g, μ, Y::Union{Tuple,NamedTuple})
+    m, n = _pwr_unwrap(μ)
+    parts = map((a, y) -> _elementwise_ladj(g, a, y), values(marginals(m)), values(Y))
+    jac = _lazy_sum(parts)
+    return iszero(n) ? jac : sum_leading_dims(jac, n)
 end
 
 struct _LadjOf{F} <: Function
@@ -525,7 +592,7 @@ end
 end
 
 function testvalue(::Type{T}, ν::PushforwardMeasure) where {T}
-    ν.f(testvalue(T, parent(ν)))
+    _apply_to_variate(ν.f, testvalue(T, parent(ν)))
 end
 
 @inline function basemeasure(ν::PushforwardMeasure{F,I,M,PushfwdRootMeasure}) where {F,I,M}
@@ -563,9 +630,10 @@ end
 # structured form, as `rand` returns them. `Base.BroadcastFunction`s apply
 # to the numbers of the variates, nested arrays keep their layout:
 @inline _apply_to_variate(f, x) = f(x)
-@inline _apply_to_variate(f::Base.BroadcastFunction, x::AbstractArray{<:AbstractArray}) = _numberwise(f.f, x)
+@inline _apply_to_variate(f::Base.BroadcastFunction, x::Union{Tuple,NamedTuple,AbstractArray}) = _numberwise(f.f, x)
+@inline _numberwise(g, x::Number) = g(x)
 @inline _numberwise(g, x::AbstractArray{<:Number}) = broadcast(g, x)
-@inline _numberwise(g, x::AbstractArray) = map(Base.Fix1(_numberwise, g), x)
+@inline _numberwise(g, x::Union{Tuple,NamedTuple,AbstractArray}) = map(Base.Fix1(_numberwise, g), x)
 
 # Pushforwards transport via their origin:
 @inline transport_to_std(::Type{S}, ν::PushforwardMeasure, y) where {S<:StdMeasure} =
@@ -602,6 +670,8 @@ end
 @inline _pwr_nest(ν::_ElementwisePushfwd, B::AbstractArray) = _pwr_nest(ν.origin, B)
 
 massof(m::PushforwardMeasure) = massof(m.origin)
+_sampling_logmass(m::PushforwardMeasure) = _sampling_logmass(m.origin)
+_normalizing_logmass(m::PushforwardMeasure, mass) = _normalizing_logmass(m.origin, mass)
 _normalized_sampling_base(ν::PushforwardMeasure) = PushforwardMeasure(ν.f, ν.finv, normalize(ν.origin), ν.style, ν.varsize)
 @inline _unweighted(ν::PushforwardMeasure) = PushforwardMeasure(ν.f, ν.finv, _unweighted(ν.origin), ν.style, ν.varsize)
 
@@ -614,7 +684,7 @@ end
 # marginals. Other maps can mix or reorder the fields.
 @inline function _pushfwd_draw(ctx::GenContext, ν, y)
     μ, _ = _pwr_unwrap(ν.origin)
-    if unwrap(ν.f) isa Base.BroadcastFunction && y isa Tuple && μ isa ProductMeasure{<:Tuple}
+    if unwrap(ν.f) isa Base.BroadcastFunction && y isa Union{Tuple,NamedTuple} && μ isa ProductMeasure{<:Union{Tuple,NamedTuple}}
         return map((m, t) -> _image_precision(ctx, m, t), marginals(μ), y)
     end
     return _image_precision(ctx, μ, y)

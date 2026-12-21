@@ -468,7 +468,11 @@ export transports_with_ladj
 
 function transports_with_ladj(f::TransportFunction, X)
     Y = transports(f, X)
-    ladjs = broadcast(_transport_ladj, logdensities(_unweighted(f.μ), X), logdensities(_unweighted(f.ν), Y))
+    src = logdensities(_unweighted(f.μ), X)
+    target = _unweighted(f.ν)
+    # A single nested variate can itself look like a batch.
+    dst = src isa Number ? logdensityof(target, Y) : logdensities(target, Y)
+    ladjs = broadcast(_transport_ladj, src, dst)
     return Y, ladjs
 end
 
@@ -497,7 +501,7 @@ implementation over the whole batch.
 function batched_apply end
 
 batched_apply(f, X) = _stack_variates(map(_Pointwise(f), X))
-batched_apply(f::Base.BroadcastFunction, X) = broadcast(f.f, _flat_batch(X))
+batched_apply(f::Base.BroadcastFunction, X) = _numberwise(f.f, _flat_batch(X))
 
 # The flat storage of a batch of variates, stacked where it has none:
 @inline _flat_batch(X::AbstractArray{<:Number}) = X
@@ -511,7 +515,7 @@ batched_apply(f::Base.BroadcastFunction, X) = broadcast(f.f, _flat_batch(X))
 # single variates (no batch dimensions) as they are, `Base.BroadcastFunction`s
 # work on the flat storage directly:
 @inline _apply_batched(f, X, μ) = _apply_unwrapped(unwrap(f), X, μ)
-@inline _apply_unwrapped(f::Base.BroadcastFunction, X, ::Any) = broadcast(f.f, X)
+@inline _apply_unwrapped(f::Base.BroadcastFunction, X, ::Any) = _numberwise(f.f, X)
 @inline _apply_unwrapped(f, X, μ) = _apply_to_variates(f, X, μ)
 @inline _apply_to_variates(f, x::Number, ::Any) = f(x)
 @inline _apply_to_variates(f, X::AbstractArray, μ) = _apply_to_variates(f, X, μ, _stream_ndims(μ))

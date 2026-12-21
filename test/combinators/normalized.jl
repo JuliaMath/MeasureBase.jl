@@ -50,9 +50,35 @@ MeasureBase.massof(::_TwiceStdExp{true}) = 2.0
         @test @inferred(massof(3 * StdNormal())) ≈ 3
         @test @inferred(massof(productmeasure((2 * StdNormal(), Lebesgue(0 .. 3))))) ≈ 6
         @test @inferred(massof(Lebesgue(0 .. 2)^3)) == 8
+        for x in (0//1, 1//2)
+            p = productmeasure((Lebesgue((0//1) .. x), Lebesgue((0//1) .. (1//2))))
+            @test @inferred(massof(p)) === x / 2
+        end
         @test @inferred(massof(superpose(StdNormal(), 2 * Lebesgue(0 .. 2)))) ≈ 5
         @test @inferred(massof(StdNormal()^3)) === static(1.0)
         @test @inferred(massof(productmeasure((StdNormal(), restrict(x -> x > 0, StdNormal()))))) isa UnknownMass
+    end
+
+    @testset "large finite products" begin
+        c = Counting(0:1)
+        @test massof(c^128) == massof(productmeasure(fill(c, 128))) == 2.0^128
+        @test massof(Counting(Set([0, 1]))^64) == 2.0^64
+        binary = Counting(BoundedInts(static(0), static(1)))
+        @test logdensityof(normalize(binary^128), zeros(Int, 128)) ≈ -128 * log(2)
+        @test logdensityof(normalize(Counting(0:9)^40), zeros(Int, 40)) ≈ -40 * log(10)
+
+        # Neither component fits in Float64, but they have equal mass.
+        n = 1024
+        other = fill(2, n)
+        s = superpose(c^n, weightedmeasure(n * log(2), Dirac(other)))
+        @test logdensityof(normalize(c^n), zeros(Int, n)) ≈ -n * log(2)
+        @test logdensityof(normalize(s), other) ≈ -log(2)
+        @test massof(weightedmeasure(-n * log(2), c^n)) ≈ 1
+
+        # Two ordinary factors can give a subnormal intermediate product.
+        a = weightedmeasure(-372.0, Dirac(0.0))
+        p = productmeasure((a, a, weightedmeasure(700.0, Dirac(0.0)), StdNormal()))
+        @test massof(p) ≈ exp(-44)
     end
 
     s = superpose(0.5 * StdNormal(), 2 * StdExponential())
