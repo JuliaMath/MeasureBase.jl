@@ -41,6 +41,16 @@ MeasureBase.logdensityof_impl(m::VecTestMeasure, x) = -sum(abs2, x) / (2 * m.s)
 include("testutils.jl")
 
 @testset "logdensities" begin
+    @testset "reductions over lazy slices" begin
+        lazy(f, n) = Base.Broadcast.instantiate(Base.broadcasted(f, Base.OneTo(n)))
+        total(f, n) = MeasureBase._sum_leading_logd(lazy(f, n), static(1))
+        @test total(Float32, 0) === 0.0f0
+        @test total(i -> (-Inf, Inf)[i], 2) == -Inf
+        @test total(i -> (Inf, -Inf)[i], 2) == -Inf
+        @test isnan(total(i -> (NaN, 1.0)[i], 2))
+        @test total(i -> Base.inferencebarrier(Float32(i)), 2) === 3.0f0
+    end
+
     @testset "scalar variates" begin
         X = randn(10)
         @test @inferred(logdensities(StdNormal(), X)) ≈ stdnormal_ld.(X)

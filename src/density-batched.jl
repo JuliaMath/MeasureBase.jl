@@ -418,6 +418,12 @@ end
 end
 function _sum_leading_logd(ℓ::Broadcast.Broadcasted{<:Broadcast.DefaultArrayStyle}, n::StaticInteger{N}; kw...) where {N}
     axs = axes(ℓ)
+    # Slices inside device kernels use isbits broadcasts. Even the empty
+    # case must avoid array allocation and recursive pairwise reductions.
+    if N == length(axs) && isbits(ℓ)
+        T = Broadcast.combine_eltypes(ℓ.f, ℓ.args)
+        isconcretetype(T) && return foldl(_add_logdensities, ℓ; init = zero(T), kw...)
+    end
     (N == 0 || isempty(ℓ)) && return sum_leading_dims(ℓ, n; kw...)
     N == length(axs) && return _total_logd(ℓ, n; kw...)
     lead = CartesianIndices(ntuple(i -> axs[i], Val(N)))
