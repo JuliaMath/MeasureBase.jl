@@ -96,6 +96,38 @@ MeasureBase._ref_descriptor(::Type{_ExplodingLebesgue}) =
 MeasureBase.logdensity_def(::_ExplodingLebesgue, ::Any) =
     error("dominated stratum must not be evaluated")
 
+struct _DeviceSwitchRoot <: AbstractMeasure
+    kind::UInt8
+end
+MeasureBase.basemeasure(m::_DeviceSwitchRoot) = m
+MeasureBase._atom_free(m::_DeviceSwitchRoot) = m.kind == 0x00
+MeasureBase._root_kind(m::_DeviceSwitchRoot) =
+    m.kind == 0x00 ? MeasureBase._ContinuousRoot() : MeasureBase._AtomicRoot()
+MeasureBase._pushfwd_root(m::_DeviceSwitchRoot) =
+    m.kind == 0x00 ? static(false) : static(true)
+
+struct _DevicePickVector{U,M<:AbstractVector{Bool},A,B} <: AbstractVector{U}
+    mask::M
+    a::A
+    b::B
+end
+_DevicePickVector(mask::AbstractVector{Bool}, a::A, b::B) where {A,B} =
+    _DevicePickVector{Union{A,B},typeof(mask),A,B}(mask, a, b)
+Base.size(v::_DevicePickVector) = size(v.mask)
+Base.IndexStyle(::Type{<:_DevicePickVector}) = IndexLinear()
+Base.@propagate_inbounds Base.getindex(v::_DevicePickVector, i::Int) =
+    v.mask[i] ? v.a : v.b
+MeasureBase.HeterogeneousComputing.get_compute_unit(v::_DevicePickVector) =
+    MeasureBase.HeterogeneousComputing.get_compute_unit(v.mask)
+MeasureBase.Adapt.adapt_structure(to, v::_DevicePickVector) =
+    _DevicePickVector(
+        MeasureBase.Adapt.adapt(to, v.mask),
+        MeasureBase.Adapt.adapt(to, v.a),
+        MeasureBase.Adapt.adapt(to, v.b),
+    )
+Base.BroadcastStyle(::Type{<:_DevicePickVector{<:Any,M}}) where {M} =
+    Base.BroadcastStyle(M)
+
 struct _MixedSupportMixture <: Distributions.AbstractMixtureModel{
     Distributions.Univariate,
     Distributions.Continuous,
@@ -1129,34 +1161,35 @@ end
     @test logdensityof(s_prod_arr_inactive, (1.0, 1.0)) === -Inf
     @test MeasureBase._zero_variate_elements(0.5) == false
 
-    # MeasureJoin _atom_free and device Union arrays (`allowscalar(false)`):
+    # MeasureJoin _atom_free and device non-singleton/Union arrays (`allowscalar(false)`):
     JLArrays.allowscalar(false)
     @test MeasureBase._atom_free(MeasureJoin(LebesgueBase[]))
     @test MeasureBase._atom_free(MeasureJoin([LebesgueBase()]))
-    jl_u_roots = JLArray(Union{LebesgueBase,Dirac{Float32}}[LebesgueBase()])
-    @test MeasureBase._atom_free(MeasureJoin(jl_u_roots))
-    jl_mixed_roots = JLArray(Union{LebesgueBase,Dirac{Float32}}[LebesgueBase(), Dirac(0.0f0)])
+    jl_c_roots = JLArray([_DeviceSwitchRoot(0x00)])
+    @test MeasureBase._atom_free(MeasureJoin(jl_c_roots))
+    @test MeasureBase._root_kind(MeasureBase.ProductMeasure(jl_c_roots)) ===
+        MeasureBase._ContinuousRoot()
+    @test MeasureBase._any_pushfwd_root(jl_c_roots) === static(false)
+    jl_mixed_roots = JLArray([_DeviceSwitchRoot(0x00), _DeviceSwitchRoot(0x01)])
     @test !MeasureBase._atom_free(MeasureJoin(jl_mixed_roots))
     @test MeasureBase._root_kind(MeasureBase.ProductMeasure(jl_mixed_roots)) ===
         MeasureBase._OtherRoot()
-    @test MeasureBase._any_pushfwd_root(
-        JLArray(Union{StdNormal,Dirac{Float32}}[StdNormal(), Dirac(0.0f0)]),
-    ) === static(true)
-    @test MeasureBase._any_pushfwd_root(
-        JLArray(Union{StdNormal,StdLogistic}[StdNormal(), StdLogistic()]),
-    ) === static(false)
+    @test MeasureBase._any_pushfwd_root(jl_mixed_roots) === static(true)
 
     # Device stratified atomic+Lebesgue and stratified product component arrays:
-    jl_al = JLArray(Union{Dirac{Float32},StdNormal}[Dirac(0.0f0), StdNormal()])
+    jl_al = _DevicePickVector(JLArray([true, false]), Dirac(0.0f0), StdNormal())
     s_jl_al = SuperpositionMeasure(jl_al)
     @test logdensityof(s_jl_al, 0.0f0) == 0.0f0
     @test logdensityof(s_jl_al, 0.5f0) ≈ Float32(logpdf(Normal(), 0.5))
-    P1_32 = typeof(productmeasure((Dirac(0.0f0), StdNormal())))
-    P2_32 = typeof(productmeasure((StdNormal(), Dirac(0.0f0))))
-    jl_sp = JLArray(Union{P1_32,P2_32}[
+    s_jl_al_inact = SuperpositionMeasure(
+        _DevicePickVector(JLArray([true, false]), Dirac(0.0f0), Lebesgue(1.0f0 .. 2.0f0)),
+    )
+    @test logdensityof(s_jl_al_inact, -1.0f0) == -Inf32
+    jl_sp = _DevicePickVector(
+        JLArray([true, false]),
         productmeasure((Dirac(0.0f0), StdNormal())),
         productmeasure((StdNormal(), Dirac(0.0f0))),
-    ])
+    )
     s_jl_sp = SuperpositionMeasure(jl_sp)
     @test logdensityof(s_jl_sp, (0.0f0, 0.5f0)) ≈ Float32(logpdf(Normal(), 0.5))
     @test isnan(logdensityof(s_jl_sp, (0.0f0, 0.0f0)))
