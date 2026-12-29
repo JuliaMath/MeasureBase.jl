@@ -15,7 +15,8 @@ function MeasureBase.AbstractMeasure(
     AsMeasure{typeof(d)}(d)
 end
 
-_has_atoms_dist(::Distribution) = false
+_has_atoms_dist(::Any) = false
+_has_atoms_dist(::Distributions.DiscreteDistribution) = true
 _has_atoms_dist(::Union{Distributions.Censored,Distributions.Dirac}) = true
 _has_atoms_dist(d::Distributions.Truncated) = _has_atoms_dist(d.untruncated)
 _has_atoms_dist(d::Distributions.AffineDistribution) = _has_atoms_dist(d.ρ)

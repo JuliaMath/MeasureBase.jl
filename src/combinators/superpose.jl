@@ -25,8 +25,10 @@ struct MeasureJoin{R} <: AbstractMeasure
     equal_roots::Bool
 
     MeasureJoin(roots::Tuple) = new{typeof(roots)}(roots, false)
-    MeasureJoin(roots::AbstractArray) =
-        new{typeof(roots)}(roots, _is_host_array(roots) && allequal(roots))
+    function MeasureJoin(roots::AbstractArray)
+        eq = !isempty(roots) && _is_host_array(roots) && allequal(roots)
+        new{typeof(roots)}(roots, eq)
+    end
 end
 
 Base.:(==)(a::MeasureJoin, b::MeasureJoin) = a.roots == b.roots
@@ -55,6 +57,7 @@ logdensity_def(::MeasureJoin, x) = zero(_logd_numtype(x))
 # log-density of the joined roots relative to ν, roots without mass at `x`
 # excluded. An infinite dominating ratio absorbs incomparable NaN ratios:
 @inline function _log_djoin(J::MeasureJoin, ν, x)
+    isempty(J.roots) && return _neg_inf_logd(x)
     J.equal_roots && return logdensity_rel(J.roots[begin], ν, x)
     _max_logd(r -> _masked_logd(logdensity_rel(r, ν, x), insupportof(r, x)), J.roots)
 end
@@ -294,18 +297,14 @@ end
 @inline _atomic_lebesgue_stratum(::_UnitLebesgueRef{K,true}, c, x) where {K} =
     ifelse(_root_insupport(c, x), 0x01, 0x00)
 @inline function _atomic_lebesgue_stratum(::_UnitLebesgueRef{K,false}, c, x) where {K}
-    s = _zero_variate_elements(x, Val(K)) ? 0x03 : 0x01
+    s = _zero_variate_elements(x) ? 0x03 : 0x01
     ifelse(_root_insupport(c, x), s, 0x00)
 end
 
-@inline _zero_variate_elements(x::AbstractArray, ::Val{1}) = isempty(x)
-@inline function _zero_variate_elements(x::AbstractArray, ::Val{K}) where {K}
-    if x isa AbstractArray{<:Number}
-        isempty(x)
-    else
-        isempty(x) || all(y -> _zero_variate_elements(y, Val(K - 1)), x)
-    end
-end
+@inline _zero_variate_elements(x::AbstractArray{<:Number}) = isempty(x)
+@inline _zero_variate_elements(x::AbstractArray) =
+    isempty(x) || all(_zero_variate_elements, x)
+@inline _zero_variate_elements(::Any) = false
 
 @inline function _superpos_logd(::_StratifiedAtomicLebesgue, cs::Tuple, x)
     ps = map(c -> _atomic_lebesgue_stratum(c, x), cs)
@@ -349,23 +348,7 @@ end
 @inline _product_stratum(::_ProductStratumRef{D,names,M}, c, x) where {D,names,M} =
     ifelse(_root_insupport(c, x), _bitmask_stratum(M), UInt64(0))
 
-@inline function _product_stratum_variate(
-    ::Val{D},
-    ::Val{nothing},
-    x::AbstractVector{<:Number},
-) where {D}
-    length(x) == D || _throw_size_mismatch()
-    i0 = firstindex(x) - 1
-    ntuple(i -> @inbounds(x[i0 + i]), Val(D))
-end
-@inline _product_stratum_variate(::Val, ::Val, x) = x
-
-@inline function _superpos_logd(
-    ::_StratifiedProduct{D,names},
-    cs::Tuple,
-    x0,
-) where {D,names}
-    x = _product_stratum_variate(Val(D), Val(names), x0)
+@inline function _superpos_logd(::_StratifiedProduct, cs::Tuple, x)
     ps = map(c -> _product_stratum(c, x), cs)
     ptop = reduce(_join_strata, ps)
     attained = iszero(ptop) | mapreduce(p -> p == ptop, |, ps)
@@ -389,13 +372,8 @@ end
     ifelse(conflict, oftype(z, NaN), z)
 end
 
-function _superpos_logd(
-    ::_StratifiedProduct{D,names},
-    cs::AbstractArray,
-    x0,
-) where {D,names}
-    isempty(cs) && return _neg_inf_logd(x0)
-    x = _product_stratum_variate(Val(D), Val(names), x0)
+function _superpos_logd(::_StratifiedProduct, cs::AbstractArray, x)
+    isempty(cs) && return _neg_inf_logd(x)
     _is_host_array(cs) || return _device_stratified_product_lse(cs, x)
     ptop = mapreduce(c -> _product_stratum(c, x), _join_strata, cs)
     attained = iszero(ptop) | mapreduce(c -> _product_stratum(c, x) == ptop, |, cs)
@@ -439,8 +417,17 @@ function _device_stratified_product_lse(cs::AbstractArray, x)
             () -> _neg_inf_logd(x),
             () -> _logsumexp_components(scores),
         ),
-        () -> _unattained_product_array(cs, x),
+        () -> _device_unattained_product_lse(cs, ps, x),
     )
+end
+
+function _device_unattained_product_lse(cs::AbstractArray, ps::AbstractArray, x)
+    z = _neg_inf_logd(x)
+    pv = vec(ps)
+    dom = vec(any(_strictly_dominated.(pv, permutedims(pv)); dims = 2))
+    raw = map(c -> _component_logd(c, x), vec(cs))
+    conflict = any((.!iszero.(pv)) .& (.!dom) .& (.!isneginf.(raw)))
+    ifelse(conflict, oftype(z, NaN), z)
 end
 
 # General fallback for dynamic or local roots (`Bind`), custom relative
@@ -449,6 +436,10 @@ function _superpos_logd(::_GeneralSuperposition, cs, x)
     isempty(cs) && return _neg_inf_logd(x)
     if cs isa AbstractArray && _is_host_array(cs)
         plan = @_adignore _runtime_array_plan(cs)
+        plan === _DirectSum() && return _superpos_logd(_DirectSum(), cs, x)
+        if plan === _StratifiedAtomicLebesgue{0}()
+            return _superpos_logd(_StratifiedAtomicLebesgue{0}(), cs, x)
+        end
         plan === _GeneralSuperposition() || return _superpos_logd(plan, cs, x)
     end
     roots = map(c -> rootmeasure(localmeasure(c, x)), cs)
@@ -625,14 +616,18 @@ _functional_batched_lse_scores(scores::Tuple) =
 _functional_batched_lse_scores(scores::AbstractArray) =
     _functional_batched_lse(identity, scores)
 
-@inline _dynamic_float_eltype(::Type{T}) where {T} = float(dynamic(T))
-@inline _as_dynamic_float_batch(A::AbstractArray{T}) where {T} =
-    T === _dynamic_float_eltype(T) ? A : broadcast(x -> float(dynamic(x)), A)
+@inline _dynamic_float_eltype(::Type{T}) where {T} =
+    isconcretetype(T) && T <: Number ? typeof(float(dynamic(zero(T)))) : T
+@inline function _as_dynamic_float_batch(A::AbstractArray{T}) where {T}
+    U = _dynamic_float_eltype(T)
+    isconcretetype(U) && T === U ? A : map(x -> float(dynamic(x)), A)
+end
 
 @noinline function _materialized_component_batch(c, X)
     ℓ = _checked_batched_kernel(logdensityof_impl, c, X)
-    y = _as_dynamic_float_batch(_materialize(ℓ))
-    ℓ isa _LazyBroadcast && y isa Array ? y : copy(y)
+    m0 = _materialize(ℓ)
+    y = _as_dynamic_float_batch(m0)
+    (ℓ isa _LazyBroadcast || y !== m0) && y isa Array ? y : copy(y)
 end
 @inline _component_batch(::AbstractArray{M}, c, X) where {M} =
     isconcretetype(M) ?
@@ -643,12 +638,14 @@ function _host_batched_direct_lse(cs::AbstractArray, X::AbstractArray)
     i0 = firstindex(cs)
     ℓ1 = _component_batch(cs, @inbounds(cs[i0]), X)
     _is_host_batch(ℓ1) || return _functional_batched_direct_lse(cs, X)
-    m0 = _materialize(ℓ1)
-    _is_host_batch(m0) || return _functional_batched_direct_lse(cs, X)
-    length(cs) == 1 && return _as_dynamic_float_batch(m0)
+    raw0 = _materialize(ℓ1)
+    _is_host_batch(raw0) || return _functional_batched_direct_lse(cs, X)
+    m0 = _as_dynamic_float_batch(raw0)
+    length(cs) == 1 && return m0
     T0 = _dynamic_float_eltype(eltype(m0))
-    m = if isconcretetype(T0) && (ℓ1 isa _LazyBroadcast || !isconcretetype(eltype(cs))) &&
-            m0 isa Array{T0}
+    owns_m0 = (ℓ1 isa _LazyBroadcast || m0 !== raw0 || !isconcretetype(eltype(cs))) &&
+        m0 isa Array{T0}
+    m = if isconcretetype(T0) && owns_m0
         m0
     else
         m_buf = similar(m0, T0)
@@ -667,10 +664,13 @@ function _host_batched_direct_lse(cs::AbstractArray, X::AbstractArray)
         _is_host_batch(ℓ) || return _functional_batched_direct_lse(cs, X)
         m, r = _host_lse_accumulate!(m, r, ℓ)
     end
-    @inbounds @simd for idx in eachindex(m, r)
-        m[idx] = m[idx] + log1p(r[idx])
+    if isconcretetype(eltype(m))
+        @inbounds @simd for idx in eachindex(m, r)
+            m[idx] = m[idx] + log1p(r[idx])
+        end
+        return m
     end
-    m
+    map((mi, ri) -> mi + log1p(ri), m, r)
 end
 
 @inline _bc_eltype(A::AbstractArray) = eltype(A)
@@ -687,7 +687,7 @@ end
         _host_lse_accumulate_typed!(m, r, ℓ)
         return m, r
     end
-    ℓ_mat = _materialize(ℓ)
+    ℓ_mat = _as_dynamic_float_batch(_materialize(ℓ))
     U = _dynamic_float_eltype(promote_type(T, eltype(ℓ_mat)))
     if U === T
         _host_lse_accumulate_typed!(m, r, ℓ_mat)

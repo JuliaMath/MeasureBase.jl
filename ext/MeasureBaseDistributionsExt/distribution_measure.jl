@@ -356,15 +356,38 @@ struct _UnitSphere end
     supp = Distributions.support(d.untruncated)
     Counting(filter(Base.Fix1(Distributions.insupport, d), supp))
 end
-@inline function MeasureBase.rootmeasure(
-    m::AsMeasure{<:Distributions.AffineDistribution{<:Real,Discrete}},
-)
-    d = m.obj
+@inline MeasureBase.rootmeasure(
+    m::AsMeasure{<:Distributions.Truncated{<:Distribution,Discrete}},
+) = rootmeasure(asmeasure(m.obj.untruncated))
+
+@inline function _affine_discrete_pushfwd(d::Distributions.AffineDistribution)
     f = MeasureBase.InverseFunctions.setinverse(
         x -> muladd(d.σ, x, d.μ),
-        y -> (y - d.μ) / d.σ,
+        y -> d.σ \ (y - d.μ),
     )
-    pushfwd(f, rootmeasure(asmeasure(d.ρ)), MeasureBase.PushfwdRootMeasure())
+    pushfwd(f, asmeasure(d.ρ), MeasureBase.PushfwdRootMeasure())
+end
+@inline MeasureBase.rootmeasure(
+    m::AsMeasure{<:Distributions.AffineDistribution{<:Real,Discrete}},
+) = rootmeasure(_affine_discrete_pushfwd(m.obj))
+@inline MeasureBase.insupportof(
+    m::AsMeasure{<:Distributions.AffineDistribution{<:Real,Discrete}},
+    y,
+) = MeasureBase.insupportof(_affine_discrete_pushfwd(m.obj), y)
+@inline MeasureBase.unsafe_logdensityof(
+    m::AsMeasure{<:Distributions.AffineDistribution{<:Real,Discrete}},
+    y,
+) = logdensityof(_affine_discrete_pushfwd(m.obj), y)
+const _TruncAffineDiscrete =
+    Distributions.Truncated{<:Distributions.AffineDistribution{<:Real,Discrete},Discrete}
+
+@inline function MeasureBase.insupportof(m::AsMeasure{<:_TruncAffineDiscrete}, y)
+    d = m.obj
+    (d.lower <= y) & (y <= d.upper) & MeasureBase.insupportof(asmeasure(d.untruncated), y)
+end
+@inline function MeasureBase.unsafe_logdensityof(m::AsMeasure{<:_TruncAffineDiscrete}, y)
+    d = m.obj
+    MeasureBase.unsafe_logdensityof(asmeasure(d.untruncated), y) - log(d.tp)
 end
 
 @inline function MeasureBase._atom_candidate(m::AsMeasure{<:Distributions.DiscreteNonParametric}, x)

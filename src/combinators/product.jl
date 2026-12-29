@@ -211,7 +211,8 @@ end
     ν::ProductMeasure{<:Tuple},
     x,
 )
-    sum(map(unsafe_logdensity_rel, marginals(μ), marginals(ν), _product_variate(μ, x)))
+    xs, z = _product_variate(μ, x), zero(_logd_numtype(x))
+    sum(map(unsafe_logdensity_rel, marginals(μ), marginals(ν), xs); init = z)
 end
 
 # Products of root measures are roots of the common kind of their marginals
@@ -280,43 +281,52 @@ end
 @inline _product_ref_from_mask(::Val, ::Val, ::Nothing) = _UnknownRef()
 
 # Named tuple products pair their marginals by name:
-@inline function logdensity_rel_def(μ::ProductMeasure{<:NamedTuple{names}}, ν::ProductMeasure{<:NamedTuple{names}}, x) where {names}
-    sum(map(unsafe_logdensity_rel, values(marginals(μ)), values(marginals(ν)), _named_values(μ, x)))
+@inline function logdensity_rel_def(
+    μ::ProductMeasure{<:NamedTuple{names}},
+    ν::ProductMeasure{<:NamedTuple{names}},
+    x,
+) where {names}
+    vals = _named_values(μ, x)
+    mar_μ, mar_ν = values(marginals(μ)), values(marginals(ν))
+    sum(map(unsafe_logdensity_rel, mar_μ, mar_ν, vals); init = zero(_logd_numtype(x)))
 end
 @inline logdensity_rel_def(::ProductMeasure{<:NamedTuple}, ::ProductMeasure{<:NamedTuple}, ::Any) = _throw_marginal_mismatch()
 
 # Point masses on tuples and named tuples are products of scalar point masses:
+@inline _dirac_to_marginal_rel(a, m, xi) = unsafe_logdensity_rel(Dirac(a), m, xi)
+@inline _marginal_to_dirac_rel(m, a, xi) = unsafe_logdensity_rel(m, Dirac(a), xi)
+
 @inline function logdensity_rel_def(
     μ::Dirac{<:NTuple{N,Any}},
     ν::ProductMeasure{<:NTuple{N,Any}},
     x,
 ) where {N}
-    xs = _product_variate(ν, x)
-    sum(map((a, m, xi) -> unsafe_logdensity_rel(Dirac(a), m, xi), μ.x, marginals(ν), xs))
+    xs, z = _product_variate(ν, x), zero(_logd_numtype(x))
+    sum(map(_dirac_to_marginal_rel, μ.x, marginals(ν), xs); init = z)
 end
 @inline function logdensity_rel_def(
     μ::ProductMeasure{<:NTuple{N,Any}},
     ν::Dirac{<:NTuple{N,Any}},
     x,
 ) where {N}
-    xs = _product_variate(μ, x)
-    sum(map((m, a, xi) -> unsafe_logdensity_rel(m, Dirac(a), xi), marginals(μ), ν.x, xs))
+    xs, z = _product_variate(μ, x), zero(_logd_numtype(x))
+    sum(map(_marginal_to_dirac_rel, marginals(μ), ν.x, xs); init = z)
 end
 @inline function logdensity_rel_def(
     μ::Dirac{<:NamedTuple{names}},
     ν::ProductMeasure{<:NamedTuple{names}},
     x,
 ) where {names}
-    vals, mar = _named_values(ν, x), values(marginals(ν))
-    sum(map((a, m, xi) -> unsafe_logdensity_rel(Dirac(a), m, xi), values(μ.x), mar, vals))
+    vals, mar, z = _named_values(ν, x), values(marginals(ν)), zero(_logd_numtype(x))
+    sum(map(_dirac_to_marginal_rel, values(μ.x), mar, vals); init = z)
 end
 @inline function logdensity_rel_def(
     μ::ProductMeasure{<:NamedTuple{names}},
     ν::Dirac{<:NamedTuple{names}},
     x,
 ) where {names}
-    vals, mar = _named_values(μ, x), values(marginals(μ))
-    sum(map((m, a, xi) -> unsafe_logdensity_rel(m, Dirac(a), xi), mar, values(ν.x), vals))
+    vals, mar, z = _named_values(μ, x), values(marginals(μ)), zero(_logd_numtype(x))
+    sum(map(_marginal_to_dirac_rel, mar, values(ν.x), vals); init = z)
 end
 
 _mspace_names(μ::ProductMeasure{<:NamedTuple{names}}) where {names} = names

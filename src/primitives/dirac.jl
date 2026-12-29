@@ -74,6 +74,19 @@ dirac(d::AbstractMeasure) = Dirac(rand(d))
 
 insupportof(d::Dirac, x) = x == d.x
 
+const _TupleOrNamedDirac{D} =
+    Dirac{<:Union{NTuple{D,Number},NamedTuple{<:Any,<:NTuple{D,Number}}}}
+
+@inline function insupportof(
+    d::_TupleOrNamedDirac{D},
+    x::AbstractVector{<:Number},
+) where {D}
+    length(x) == D || _throw_size_mismatch()
+    vals = values(d.x)
+    i0 = firstindex(x) - 1
+    all(ntuple(i -> @inbounds(x[i0 + i]) == vals[i], Val(D)))
+end
+
 @inline getdof(::Dirac) = static(0)
 
 @inline mspace_elsize(μ::Dirac) = _value_elsize(μ.x)
@@ -87,6 +100,13 @@ insupportof(d::Dirac, x) = x == d.x
 @inline checked_arg(::Dirac{<:AbstractArray}, ::Number) = _throw_size_mismatch()
 @propagate_inbounds function checked_arg(μ::Dirac{<:AbstractArray}, x::AbstractArray)
     @boundscheck size(x) == size(μ.x) || _throw_size_mismatch()
+    x
+end
+@propagate_inbounds function checked_arg(
+    ::_TupleOrNamedDirac{D},
+    x::AbstractVector{<:Number},
+) where {D}
+    @boundscheck length(x) == D || _throw_size_mismatch()
     x
 end
 

@@ -77,6 +77,26 @@ InverseFunctions.inverse(f::_ScaleVec) = _ScaleVec(inv(f.s))
 ChangesOfVariables.with_logabsdet_jacobian(f::_ScaleVec, x) =
     (f.s .* x, length(x) * log(abs(f.s)))
 
+struct _BoxedNormal <: AbstractMeasure
+    s::Base.RefValue{Any}
+end
+MeasureBase.basemeasure(::_BoxedNormal) = LebesgueBase()
+MeasureBase.insupportof(::_BoxedNormal, x::Real) = isfinite(x)
+MeasureBase.mspace_flatsize(::Type{_BoxedNormal}) = ()
+MeasureBase._ref_descriptor(::Type{_BoxedNormal}) = MeasureBase._UnitLebesgueRef{0,true}()
+MeasureBase.logdensity_def(m::_BoxedNormal, x) = -m.s[] * x^2
+
+struct _MixedSupportMixture <: Distributions.AbstractMixtureModel{
+    Distributions.Univariate,
+    Distributions.Continuous,
+    Distributions.UnivariateDistribution,
+}
+    cs::Vector{Distributions.UnivariateDistribution}
+    ps::Vector{Float64}
+end
+Distributions.components(d::_MixedSupportMixture) = d.cs
+Distributions.probs(d::_MixedSupportMixture) = d.ps
+
 function _all_perms(v::Vector{T}) where {T}
     length(v) <= 1 && return [copy(v)]
     out = Vector{T}[]
@@ -471,12 +491,52 @@ end
         @test logdensityof(s_af, 5.0) ≈ logpdf(Poisson(2.0), 2)
         @test logdensityof(s_af, 2.0) ≈ logpdf(Normal(), 2.0)
     end
+    @test logdensityof(asmeasure(0.25 + 0.5 * Poisson(2.0)) + StdNormal(), 1.25) ≈
+        logpdf(Poisson(2.0), 2)
     @test logdensityof(asmeasure(0.25 + 0.5 * Poisson(2.0)) + StdNormal(), 1.0) ≈
         logpdf(Normal(), 1.0)
+    let m03 = asmeasure(0.3 * Poisson(2.0))
+        atom3 = muladd(0.3, 3, 0.0)
+        @test insupportof(m03, atom3) && !insupportof(m03, 0.9)
+        @test insupportof(rootmeasure(m03), atom3) && !insupportof(rootmeasure(m03), 0.9)
+        @test logdensity_rel(m03, rootmeasure(m03), atom3) ≈ logpdf(Poisson(2.0), 3)
+        @test logdensityof(m03 + StdNormal(), atom3) ≈ logpdf(Poisson(2.0), 3)
+        @test logdensityof(m03 + StdNormal(), 0.9) ≈ logpdf(Normal(), 0.9)
+    end
+    let m_tp = asmeasure(Distributions.truncated(0.5 * Poisson(2.0), 0.0, 2.0))
+        @test logdensityof(m_tp + StdNormal(), 0.5) ≈ logdensityof(m_tp, 0.5)
+        @test logdensityof(m_tp + StdNormal(), 0.25) ≈ logpdf(Normal(), 0.25)
+    end
+    let m_td = asmeasure(Distributions.truncated(Distributions.Dirac(0.5), 0.0, 1.0))
+        @test logdensityof(m_td + StdNormal(), 0.5) == 0.0
+    end
+    let m_cd = asmeasure(
+            _MixedSupportMixture(
+                Distributions.UnivariateDistribution[Normal(), Poisson(2.0)],
+                [0.5, 0.5],
+            ),
+        )
+        @test logdensityof(m_cd, 1.0) ≈ log(0.5) + logpdf(Poisson(2.0), 1)
+        @test logdensityof(m_cd, 0.5) ≈ log(0.5) + logpdf(Normal(), 0.5)
+    end
+    let tc = Distributions.truncated(Distributions.censored(Normal(), 0.0, 1.0), -1.0, 2.0)
+        s_tc = 0.5 * Dirac(0.0) + 0.5 * asmeasure(tc)
+        @test logdensityof(s_tc, 0.0) ≈ log(0.5 + 0.5 * Distributions.cdf(Normal(), 0.0))
+    end
+    let ac = 1.0 + 2.0 * Distributions.censored(Normal(), 0.0, 1.0)
+        s_ac = 0.5 * Dirac(1.0) + 0.5 * asmeasure(ac)
+        @test logdensityof(s_ac, 1.0) ≈ log(0.5 + 0.5 * Distributions.cdf(Normal(), 0.0))
+    end
     let m_tilt = asmeasure(_TiltedDist(1.5)), s_tilt = m_tilt + StdNormal()
         @test logdensityof(s_tilt, 0.4) ≈ logdensity_rel(s_tilt, rootmeasure(s_tilt), 0.4)
     end
     @test_throws ArgumentError logdensityof(asmeasure(_OpaqueDist()) + StdNormal(), 0.4)
+    @test MeasureBase.unsafe_logdensity_rel(
+        Dirac(0.0),
+        MeasureJoin(Dirac{Float64}[]),
+        0.0,
+    ) == Inf
+    @test logdensity_rel(Dirac(()), productmeasure(()), ()) == 0.0
 end
 
 @testset "stratified atomic and continuous superpositions" begin
@@ -516,6 +576,9 @@ end
     s_emp_arr = p_emp_arr + Dirac(zeros(2, 0))
     @test logdensityof(s_emp_arr, zeros(2, 0)) ≈ log(2.0)
     @test logdensity_rel(s_emp_arr, rootmeasure(s_emp_arr), zeros(2, 0)) ≈ log(2.0)
+    p_0d = productmeasure(fill(StdNormal()^0))
+    @test logdensityof(p_0d + Dirac(fill(Float64[])), fill(Float64[])) ≈ log(2.0)
+    @test_throws ArgumentError logdensityof(StdNormal()^2 + Dirac([0.0, 0.0]), (0.0, 0.0))
 
     # 100 Gaussians and one Dirac atom evaluate without heap allocations:
     rng = Xoshiro(77)
@@ -569,6 +632,9 @@ end
         @test logdensityof(sp_v, [0.0, 0.0]) ≈ log(0.2)
     end
     @test logdensityof(vol + pt, [0.0, 0.0]) ≈ log(0.2)
+    @test logdensity_rel(vol + pt, rootmeasure(vol + pt), [0.0, 0.0]) ≈ log(0.2)
+    @test insupportof(0.0 * vol + Dirac((0.0, 0.0)), [0.0, 0.0])
+    @test logdensityof(Dirac((0.0, 0.0)) + Dirac((1.0, 1.0)), [0.0, 0.0]) == 0.0
 
     # Zero-weight point mass at the origin resolves the stratum to -Inf:
     s_zero_pt = SuperpositionMeasure((vert, horiz, 0.0 * Dirac((0.0, 0.0))))
@@ -608,6 +674,8 @@ end
     nt_p = 0.25 * Dirac((a = 0.0, b = 0.0))
     s_nt = SuperpositionMeasure((nt_v, nt_h, nt_p))
     @test @inferred(logdensityof(s_nt, (a = 0.0, b = 0.0))) ≈ log(0.25)
+    @test logdensityof(s_nt, [0.0, 0.0]) ≈ log(0.25)
+    @test logdensity_rel(s_nt, rootmeasure(s_nt), [0.0, 0.0]) ≈ log(0.25)
     @test @inferred(logdensityof(s_nt, (a = 0.0, b = 0.8))) ≈
         log(0.35) + logdensityof(StdNormal(), 0.8)
     @test allocations_of(logdensityof, s_nt, (a = 0.0, b = 0.8)) == 0
@@ -646,6 +714,13 @@ end
     @test logdensities(het_mix, X1) ≈ [logdensityof(het_mix, x) for x in X1]
     strat_het = SuperpositionMeasure(AbstractMeasure[0.4 * StdNormal(), 0.6 * Dirac(0.0)])
     @test logdensities(strat_het, [0.0, 0.5]) ≈ [log(0.6), log(0.4) + logpdf(Normal(), 0.5)]
+
+    # Non-concrete `Union{Int,Float64}` and `Any` component batch element types:
+    m_union = mintegrate_exp(x -> x > 0 ? 0 : -Inf, Lebesgue())
+    @test logdensities(superpose([m_union, m_union]), [0.5, -0.5]) ≈ [log(2.0), -Inf]
+    s_boxed = superpose([_BoxedNormal(Ref{Any}(1.0)), _BoxedNormal(Ref{Any}(2.0))])
+    @test logdensities(s_boxed, [0.2, 0.5]) ≈
+        [logdensityof(s_boxed, 0.2), logdensityof(s_boxed, 0.5)]
 
     mv_cs = [
         weightedmeasure(log(0.4), asmeasure(MvNormal([0.1, -0.2, 0.3], 0.8 * I(3)))),
@@ -771,6 +846,14 @@ end
     @test Zygote.gradient(het_param_obj, p_het)[1] ≈ g_het
     @test mc_grad(het_param_obj, p_het) ≈ g_het
     @test enz_grad(het_param_obj, p_het) ≈ g_het
+    function het_point_obj(θ)
+        s = SuperpositionMeasure(AbstractMeasure[
+            weightedmeasure(θ[1], StdNormal()),
+            weightedmeasure(θ[2], StdLogistic()),
+        ])
+        sum(x -> logdensityof(s, x), xs)
+    end
+    @test enz_grad(het_point_obj, p_het) ≈ g_het
 
     # 4-tuple tree reduction, tied scores with Hessian, and out-of-support batch entries:
     function tuple4_obj(θ)
