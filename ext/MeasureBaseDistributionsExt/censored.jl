@@ -18,34 +18,19 @@ function MeasureBase.AbstractMeasure(d::_ContinuousCensored)
     )
 end
 
-function AsMeasure{D}(::D) where {D<:Distributions.Censored}
+function AsMeasure{D}(::D) where {D<:_ContinuousCensored}
     throw(ArgumentError(
-        "Don't wrap Distributions.Censored in AsMeasure, use asmeasure to convert instead.",
+        "Don't wrap continuous Distributions.Censored in AsMeasure, use asmeasure instead.",
     ))
 end
-
-struct _ScalarAffine{T,S} <: Function
-    μ::T
-    σ::S
-end
-(f::_ScalarAffine)(x) = muladd(f.σ, x, f.μ)
-struct _InvScalarAffine{T,S} <: Function
-    μ::T
-    σ::S
-end
-(g::_InvScalarAffine)(y) = g.σ \ (y - g.μ)
-MeasureBase.InverseFunctions.inverse(f::_ScalarAffine) = _InvScalarAffine(f.μ, f.σ)
-MeasureBase.InverseFunctions.inverse(g::_InvScalarAffine) = _ScalarAffine(g.μ, g.σ)
-ChangesOfVariables.with_logabsdet_jacobian(g::_InvScalarAffine, y) =
-    (g(y), -log(abs(g.σ)))
 
 function MeasureBase.AbstractMeasure(
     d::Distributions.Truncated{<:Distribution{Univariate,Continuous},Continuous},
 )
     if _has_atoms_dist(d.untruncated)
-        lo, hi = d.lower, d.upper
+        lo, hi = something(d.lower, -Inf), something(d.upper, Inf)
         r = MeasureBase.restrict(x -> (lo <= x) & (x <= hi), asmeasure(d.untruncated))
-        return MeasureBase.weightedmeasure(-log(d.tp), r)
+        return MeasureBase.weightedmeasure(-d.logtp, r)
     end
     AsMeasure{typeof(d)}(d)
 end

@@ -180,9 +180,9 @@ end
 # checks happen at the logdensity_rel level for the whole products, so the
 # unsafe marginal evaluation suffices here:
 @inline _relative_support(μ::ProductMeasure{<:Tuple}, x) =
-    mapreduce(_relative_support, &, marginals(μ), _product_variate(μ, x))
+    mapreduce(_relative_support, &, marginals(μ), _product_variate(μ, x); init = true)
 @inline _relative_support(μ::ProductMeasure{<:NamedTuple}, x) =
-    mapreduce(_relative_support, &, values(marginals(μ)), _named_values(μ, x))
+    mapreduce(_relative_support, &, values(marginals(μ)), _named_values(μ, x); init = true)
 @inline _relative_support(μ::ProductMeasure{<:AbstractArray}, x::AbstractArray) =
     all(broadcast(_relative_support, marginals(μ), x))
 @inline function _relative_support(μ::ProductMeasure{<:AbstractArray{M}}, x::AbstractArray{<:Number}) where {M}
@@ -223,8 +223,16 @@ end
     isempty(mar) ? _AtomicRoot() : mapreduce(_root_kind, _join_root_kinds, mar)
 @inline _join_root_kinds(a::K, ::K) where {K} = a
 @inline _join_root_kinds(::Any, ::Any) = _OtherRoot()
-@inline _lebesgue_logd(μ::ProductMeasure{<:Tuple}, x) = sum(map(_lebesgue_logd, marginals(μ), _product_variate(μ, x)))
-@inline _lebesgue_logd(μ::ProductMeasure{<:NamedTuple}, x) = sum(map(_lebesgue_logd, values(marginals(μ)), _named_values(μ, x)))
+@inline _lebesgue_logd(μ::ProductMeasure{<:Tuple}, x) =
+    sum(
+        map(_lebesgue_logd, marginals(μ), _product_variate(μ, x));
+        init = zero(_logd_numtype(x)),
+    )
+@inline _lebesgue_logd(μ::ProductMeasure{<:NamedTuple}, x) =
+    sum(
+        map(_lebesgue_logd, values(marginals(μ)), _named_values(μ, x));
+        init = zero(_logd_numtype(x)),
+    )
 _lebesgue_logd(μ::ProductMeasure, x) = sum(map(_lebesgue_logd, marginals(μ), x); init = zero(_logd_numtype(x)))
 
 # Tuple products of scalar unit Lebesgue and counting measures carry the
@@ -348,6 +356,7 @@ end
     d::ProductMeasure{NamedTuple{N,T}},
     x,
 ) where {func,N,T}
+    isempty(N) && return :(zero(_logd_numtype(x)))
     k1 = QuoteNode(first(N))
     q = quote
         m = marginals(d)
@@ -395,6 +404,7 @@ end
 # For tuples, `mapreduce` has trouble with type inference
 @inline function _marginalwise_ld(func::F, d::ProductMeasure{<:Tuple}, x) where {F}
     _check_marginal_count(marginals(d), x)
+    isempty(marginals(d)) && return zero(_logd_numtype(x))
     reduce(_add_logdensities, map(func, marginals(d), x))
 end
 
@@ -638,11 +648,19 @@ end
 end
 
 @inline function insupportof(d::AbstractProductMeasure, x)
-    mapreduce(insupportof, _insupport_and, marginals(d), x)
+    mapreduce(insupportof, _insupport_and, marginals(d), x; init = true)
+end
+@inline function insupportof(d::ProductMeasure{<:Tuple}, x::Tuple)
+    _check_marginal_count(marginals(d), x)
+    reduce(_insupport_and, map(insupportof, marginals(d), x); init = true)
 end
 @inline insupportof(d::ProductMeasure{<:NamedTuple}, x) = _named_insupport(d, x)
 @inline insupportof(d::ProductMeasure{<:NamedTuple}, x::AbstractArray) = _named_insupport(d, x)
-@inline _named_insupport(d, x) = mapreduce(insupportof, _insupport_and, values(marginals(d)), _named_values(d, x))
+@inline _named_insupport(d, x) = reduce(
+    _insupport_and,
+    map(insupportof, values(marginals(d)), _named_values(d, x));
+    init = true,
+)
 
 @inline _all_insupport(A::AbstractArray{<:NoFastInsupport{T}}) where {T} = NoFastInsupport{T}()
 @inline _all_insupport(A::AbstractArray) = all(A)

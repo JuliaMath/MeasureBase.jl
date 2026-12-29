@@ -14,8 +14,10 @@ using InverseFunctions: InverseFunctions, setinverse
 using LinearAlgebra: Diagonal, I
 using LogExpFunctions: logsumexp
 using MeasureBase.HeterogeneousComputing: AbstractComputeUnit
+using FillArrays: Fill
 using JLArrays: JLArrays, JLArray, JLBackend
 using Random: Random, Xoshiro
+using StructArrays: StructArray
 import ForwardDiff
 import Zygote
 import Mooncake
@@ -85,6 +87,14 @@ MeasureBase.insupportof(::_BoxedNormal, x::Real) = isfinite(x)
 MeasureBase.mspace_flatsize(::Type{_BoxedNormal}) = ()
 MeasureBase._ref_descriptor(::Type{_BoxedNormal}) = MeasureBase._UnitLebesgueRef{0,true}()
 MeasureBase.logdensity_def(m::_BoxedNormal, x) = -m.s[] * x^2
+
+struct _ExplodingLebesgue <: AbstractMeasure end
+MeasureBase.basemeasure(::_ExplodingLebesgue) = LebesgueBase()
+MeasureBase.insupportof(::_ExplodingLebesgue, x::Real) = isfinite(x)
+MeasureBase._ref_descriptor(::Type{_ExplodingLebesgue}) =
+    MeasureBase._UnitLebesgueRef{0,true}()
+MeasureBase.logdensity_def(::_ExplodingLebesgue, ::Any) =
+    error("dominated stratum must not be evaluated")
 
 struct _MixedSupportMixture <: Distributions.AbstractMixtureModel{
     Distributions.Univariate,
@@ -496,16 +506,47 @@ end
     @test logdensityof(asmeasure(0.25 + 0.5 * Poisson(2.0)) + StdNormal(), 1.0) ≈
         logpdf(Normal(), 1.0)
     let m03 = asmeasure(0.3 * Poisson(2.0))
-        atom3 = muladd(0.3, 3, 0.0)
+        atom3 = 0.0 + 0.3 * 3
         @test insupportof(m03, atom3) && !insupportof(m03, 0.9)
         @test insupportof(rootmeasure(m03), atom3) && !insupportof(rootmeasure(m03), 0.9)
+        @test logdensity_def(m03, atom3) ≈ logpdf(Poisson(2.0), 3)
         @test logdensity_rel(m03, rootmeasure(m03), atom3) ≈ logpdf(Poisson(2.0), 3)
         @test logdensityof(m03 + StdNormal(), atom3) ≈ logpdf(Poisson(2.0), 3)
+        @test logdensity_rel(m03 + StdNormal(), rootmeasure(m03 + StdNormal()), atom3) ≈
+            logpdf(Poisson(2.0), 3)
         @test logdensityof(m03 + StdNormal(), 0.9) ≈ logpdf(Normal(), 0.9)
+        @test rootmeasure(m03) == rootmeasure(asmeasure(0.3 * Poisson(5.0)))
+    end
+    let m13 = asmeasure(1.0 + 0.1 * Poisson(2.0)), y13 = 1.0 + 0.1 * 3
+        @test logdensity_def(m13, y13) ≈ logpdf(Poisson(2.0), 3)
+        @test logdensity_rel(m13, rootmeasure(m13), y13) ≈ logpdf(Poisson(2.0), 3)
+        s13 = m13 + StdNormal()
+        @test logdensityof(s13, y13) ≈ logdensity_rel(s13, rootmeasure(s13), y13)
+        draws = rand(Xoshiro(42), asmeasure(0.1 + 0.3 * Poisson(2.0))^64)
+        @test all(y -> insupportof(asmeasure(0.1 + 0.3 * Poisson(2.0)), y), draws)
     end
     let m_tp = asmeasure(Distributions.truncated(0.5 * Poisson(2.0), 0.0, 2.0))
         @test logdensityof(m_tp + StdNormal(), 0.5) ≈ logdensityof(m_tp, 0.5)
         @test logdensityof(m_tp + StdNormal(), 0.25) ≈ logpdf(Normal(), 0.25)
+        m_tp_lo = asmeasure(Distributions.truncated(0.5 * Poisson(2.0); lower = 0.5))
+        m_tp_hi = asmeasure(Distributions.truncated(0.5 * Poisson(2.0); upper = 2.0))
+        @test !insupportof(m_tp_lo, 0.0) && insupportof(m_tp_lo, 0.5)
+        @test insupportof(m_tp_hi, 0.0) && !insupportof(m_tp_hi, 2.5)
+    end
+    let m_tb1 = asmeasure(Distributions.truncated(0.3 * Poisson(2.0), 0.9, 2.0)),
+        m_tb2 = asmeasure(Distributions.truncated(1.0 + 0.1 * Poisson(2.0), 1.3, 2.0)),
+        m_empty = asmeasure(Distributions.truncated(0.3 * Poisson(2.0), 0.9, 0.9))
+        @test sum(exp(logdensityof(m_tb1, 0.3 * k)) for k in 0:15) ≈ 1.0
+        @test sum(exp(logdensityof(m_tb2, 1.0 + 0.1 * k)) for k in 0:15) ≈ 1.0
+        @test all(y -> insupportof(m_tb1, y) && 0.9 <= y <= 2.0, rand(Xoshiro(7), m_tb1^32))
+        @test !insupportof(m_empty, 0.9) && logdensityof(m_empty, 0.9) == -Inf
+    end
+    let m_cp = asmeasure(Distributions.censored(Poisson(2.0), 0, 3)),
+        m_cph = asmeasure(Distributions.censored(Poisson(2.0), 0.5, 2.5)),
+        lc0 = log(Distributions.cdf(Poisson(2.0), 0))
+        @test logdensityof(m_cp + StdNormal(), 0.0) ≈ lc0
+        @test logdensityof(m_cph + StdNormal(), 0.5) ≈ lc0
+        @test logdensityof(m_cph + StdNormal(), 1.5) ≈ logpdf(Normal(), 1.5)
     end
     let m_td = asmeasure(Distributions.truncated(Distributions.Dirac(0.5), 0.0, 1.0))
         @test logdensityof(m_td + StdNormal(), 0.5) == 0.0
@@ -519,9 +560,14 @@ end
         @test logdensityof(m_cd, 1.0) ≈ log(0.5) + logpdf(Poisson(2.0), 1)
         @test logdensityof(m_cd, 0.5) ≈ log(0.5) + logpdf(Normal(), 0.5)
     end
-    let tc = Distributions.truncated(Distributions.censored(Normal(), 0.0, 1.0), -1.0, 2.0)
+    let c01 = Distributions.censored(Normal(), 0.0, 1.0),
+        tc = Distributions.truncated(c01, -1.0, 2.0),
+        tc1 = Distributions.truncated(c01; lower = -1.0),
+        tc2 = Distributions.truncated(c01; upper = 2.0)
         s_tc = 0.5 * Dirac(0.0) + 0.5 * asmeasure(tc)
         @test logdensityof(s_tc, 0.0) ≈ log(0.5 + 0.5 * Distributions.cdf(Normal(), 0.0))
+        @test isfinite(logdensityof(asmeasure(tc1), 0.5))
+        @test isfinite(logdensityof(asmeasure(tc2), 0.5))
     end
     let ac = 1.0 + 2.0 * Distributions.censored(Normal(), 0.0, 1.0)
         s_ac = 0.5 * Dirac(1.0) + 0.5 * asmeasure(ac)
@@ -531,12 +577,19 @@ end
         @test logdensityof(s_tilt, 0.4) ≈ logdensity_rel(s_tilt, rootmeasure(s_tilt), 0.4)
     end
     @test_throws ArgumentError logdensityof(asmeasure(_OpaqueDist()) + StdNormal(), 0.4)
-    @test MeasureBase.unsafe_logdensity_rel(
-        Dirac(0.0),
-        MeasureJoin(Dirac{Float64}[]),
-        0.0,
-    ) == Inf
-    @test logdensity_rel(Dirac(()), productmeasure(()), ()) == 0.0
+    let j_emp = MeasureJoin(Dirac{Float64}[])
+        @test MeasureBase._all_roots_equal(MeasureJoin(MeasureBase.OpaqueRoot[]))
+        @test MeasureBase.unsafe_logdensity_rel(Dirac(0.0), j_emp, 0.0) == Inf
+        @test MeasureBase.unsafe_logdensity_rel(j_emp, j_emp, 0.0) == -Inf
+    end
+    @test MeasureBase._dynamic_float_eltype(typeof(static(0.0))) === Float64
+    @test MeasureBase._dynamic_float_eltype(typeof(static(1))) === Float64
+    let p_emp = MeasureBase.ProductMeasure(()), pn_emp = MeasureBase.ProductMeasure((;))
+        @test insupportof(p_emp, ()) && insupportof(pn_emp, (;))
+        @test logdensityof(p_emp, ()) == 0.0 && logdensityof(pn_emp, (;)) == 0.0
+        @test logdensity_rel(Dirac(()), p_emp, ()) == 0.0
+        @test logdensity_rel(Dirac((;)), pn_emp, (;)) == 0.0
+    end
 end
 
 @testset "stratified atomic and continuous superpositions" begin
@@ -760,12 +813,35 @@ end
     ))
     @test logdensity_rel(dev_mix, Lebesgue(), 0.2f0) ≈ logdensityof(dev_mix, 0.2f0)
 
-    # Nested device atom array inside a stratified superposition:
+    # Nested device atom array and StructArray components under `allowscalar(false)`:
     dev_atoms = SuperpositionMeasure(JLArray([Dirac(0.0f0), Dirac(1.0f0)]))
     s_dev_strat = 0.5f0 * dev_atoms + 0.5f0 * StdNormal()
     @test logdensityof(s_dev_strat, 0.0f0) ≈ log(0.5f0)
     @test logdensityof(s_dev_strat, 0.25f0) ≈
         log(0.5f0) + Float32(logpdf(Normal(), 0.25))
+    sa_j = StructArray{WeightedMeasure{Float32,StdNormal}}((
+        logweight = JLArray([-1.2f0, -0.35f0]),
+        base = Fill(StdNormal(), 2),
+    ))
+    s_j = SuperpositionMeasure(sa_j)
+    @test insupportof(s_j, 0.2f0)
+    @test logdensity_rel(s_j, Lebesgue(), 0.2f0) ≈ logdensityof(s_j, 0.2f0)
+    @test logdensityof(0.5f0 * s_j + 0.5f0 * Dirac(0.0f0), 0.25f0) ≈
+        log(0.5f0) + logdensityof(s_j, 0.25f0)
+    @test insupportof(Dirac((0.0f0, 0.0f0)), JLArray([0.0f0, 0.0f0]))
+    @test !insupportof(Dirac((0.0f0, 0.0f0)), JLArray([0.5f0, 0.0f0]))
+    @test logdensityof(Dirac((0.0f0, 0.0f0)), JLArray([0.0f0, 0.0f0])) == 0.0f0
+    @test logdensityof(Dirac((0.0f0, 0.0f0)), JLArray([0.5f0, 0.0f0])) == -Inf32
+    let z_line = 0.0 * productmeasure((Dirac(0.0), Dirac(0.0), StdNormal())),
+        xy_plane = 0.0 * productmeasure((StdNormal(), StdNormal(), Dirac(0.0))),
+        vol_exp = productmeasure((_ExplodingLebesgue(), StdNormal(), StdNormal()))
+        @test logdensityof(z_line + xy_plane + vol_exp, (0.0, 0.0, 0.0)) == -Inf
+        @test MeasureBase._device_unattained_product_lse(
+            [z_line, xy_plane, vol_exp],
+            UInt64[7, 9, 1],
+            (0.0, 0.0, 0.0),
+        ) == -Inf
+    end
 
     # Array-variate superposition mixing a device kernel with a host-slice
     # fallback component falls back cleanly without scalar indexing:

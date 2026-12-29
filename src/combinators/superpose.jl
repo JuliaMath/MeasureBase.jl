@@ -50,32 +50,67 @@ end
 basemeasure(J::MeasureJoin) = J
 logdensity_def(::MeasureJoin, x) = zero(_logd_numtype(x))
 
+@inline _point_bcast_arg(x::Number) = x
+@inline _point_bcast_arg(x) = Ref(x)
+@inline _map_components(g::G, cs::Tuple, x) where {G} = map(c -> g(c, x), cs)
+@inline _map_components(g::G, cs::AbstractArray, x) where {G} =
+    _is_host_array(cs) ?
+        map(c -> g(c, x), cs) :
+        _materialize(_marginal_broadcast(g, cs, _point_bcast_arg(x)))
+
+@inline _any_component(g::G, cs, x) where {G} =
+    mapreduce(c -> g(c, x), |, cs; init = false)
+@inline function _any_component(g::G, cs::AbstractArray, x) where {G}
+    isempty(cs) && return false
+    _is_host_array(cs) || return any(_map_components(g, cs, x))
+    mapreduce(c -> g(c, x), |, cs; init = false)
+end
+
 @inline insupportof(J::MeasureJoin, x) =
-    mapreduce(r -> _insupport_mask(insupportof(r, x)), |, J.roots; init = false)
+    _any_component((r, y) -> _insupport_mask(insupportof(r, y)), J.roots, x)
 
 # The log-density of the join relative to a measure ν, the largest
 # log-density of the joined roots relative to ν, roots without mass at `x`
 # excluded. An infinite dominating ratio absorbs incomparable NaN ratios:
+struct _JoinRelLogd{N} <: Function
+    ν::N
+end
+@inline (f::_JoinRelLogd)(r, x) = _masked_logd(logdensity_rel(r, f.ν, x), insupportof(r, x))
+
 @inline function _log_djoin(J::MeasureJoin, ν, x)
     isempty(J.roots) && return _neg_inf_logd(x)
     J.equal_roots && return logdensity_rel(J.roots[begin], ν, x)
-    _max_logd(r -> _masked_logd(logdensity_rel(r, ν, x), insupportof(r, x)), J.roots)
+    _max_logd(_JoinRelLogd(ν), J.roots, x)
 end
 
 @inline _join_max(a, b) =
     ifelse(isposinf(a) | isposinf(b), oftype(a + zero(b), Inf), max(a, b))
-@inline _max_logd(f::F, roots::Tuple) where {F} = reduce(_join_max, map(f, roots))
-@inline _max_logd(f::F, roots::AbstractArray) where {F} = mapreduce(f, _join_max, roots)
+@inline _max_logd(::F, ::Tuple{}, x) where {F} = _neg_inf_logd(x)
+@inline _max_logd(g::F, roots::Tuple, x) where {F} =
+    reduce(_join_max, map(r -> g(r, x), roots))
+function _max_logd(g::F, roots::AbstractArray, x) where {F}
+    z = _neg_inf_logd(x)
+    isempty(roots) && return z
+    if !_is_host_array(roots)
+        vals = _map_components(g, roots, x)
+        return ifelse(any(isposinf, vals), oftype(z, Inf), maximum(vals))
+    end
+    mapreduce(r -> g(r, x), _join_max, roots)
+end
 
 @inline logdensity_rel_def(J::MeasureJoin, ν, x) = _log_djoin(J, ν, x)
 @inline logdensity_rel_def(ν, J::MeasureJoin, x) = -_log_djoin(J, ν, x)
-@inline function logdensity_rel_def(J::MeasureJoin, K::MeasureJoin, x)
-    _max_logd(r -> _masked_logd(-_log_djoin(K, r, x), insupportof(r, x)), J.roots)
+struct _InvJoinRelLogd{K} <: Function
+    K::K
 end
+@inline (f::_InvJoinRelLogd)(r, x) =
+    _masked_logd(-_log_djoin(f.K, r, x), insupportof(r, x))
+@inline logdensity_rel_def(J::MeasureJoin, K::MeasureJoin, x) =
+    _max_logd(_InvJoinRelLogd(K), J.roots, x)
 
 # Joins of roots of one kind have that kind (see `_root_kind`):
 @inline _root_kind(J::MeasureJoin) = _common_root_kind(J.roots)
-@inline _lebesgue_logd(J::MeasureJoin, x) = _max_logd(r -> _lebesgue_logd(r, x), J.roots)
+@inline _lebesgue_logd(J::MeasureJoin, x) = _max_logd(_lebesgue_logd, J.roots, x)
 @inline _atom_free(J::MeasureJoin) = all(_atom_free, J.roots)
 @inline _pushfwd_root(J::MeasureJoin) = _any_pushfwd_root(J.roots)
 
@@ -136,10 +171,15 @@ end
 @inline _masked_logd(ℓ, ins) = ifelse(_insupport_mask(ins), ℓ, oftype(ℓ, -Inf))
 
 # Branch-free logsumexp over the components, valid for infinite entries:
-@inline function _logsumexp_components(ℓs)
+@inline function _logsumexp_components(ℓs::Tuple)
     m = reduce(max, ℓs)
     m_finite = ifelse(isfinite(m), m, zero(m))
     m_finite + log(sum(map(ℓ -> exp(ℓ - m_finite), ℓs)))
+end
+@inline function _logsumexp_components(ℓs::AbstractArray)
+    m = maximum(ℓs)
+    m_finite = ifelse(isfinite(m), m, zero(m))
+    m_finite + log(sum(exp.(ℓs .- m_finite)))
 end
 
 
@@ -235,10 +275,8 @@ end
     s isa Union{_MixedAtomicLebesgue,_MixedProductStrata} ? _UnknownRef() : s
 end
 
-@inline function _root_insupport(μ::SuperpositionMeasure, x)
-    cs = values(μ.components)
-    mapreduce(c -> _root_insupport(c, x), |, cs; init = false)
-end
+@inline _root_insupport(μ::SuperpositionMeasure, x) =
+    _any_component(_root_insupport, values(μ.components), x)
 
 struct _DirectSum end
 struct _StratifiedAtomicLebesgue{K} end
@@ -278,15 +316,20 @@ end
 _direct_lse_array(cs::AbstractArray, x) = _lse_mapreduce(c -> _component_logd(c, x), cs, x)
 
 function _device_components_direct_lse(cs::AbstractArray, x)
-    scores = logdensities(cs, x)
-    isempty(scores) && return _neg_inf_logd(x)
-    m = maximum(scores)
-    m_fin = ifelse(isfinite(m), m, zero(m))
-    m_fin + log(sum(exp.(scores .- m_fin)))
+    isempty(cs) && return _neg_inf_logd(x)
+    scores = x isa Union{Number,AbstractArray{<:Number}} ?
+        logdensities(cs, x) :
+        _map_components(_component_logd, cs, x)
+    _logsumexp_components(scores)
 end
 
 @inline _selected_logd(keep, c, x) =
     _select(keep, () -> _component_logd(c, x), () -> _neg_inf_logd(x))
+
+struct _SelectedLogd{X} <: Function
+    x::X
+end
+@inline (f::_SelectedLogd)(c, keep) = _selected_logd(keep, c, f.x)
 
 # Stratified atomic and unit-Lebesgue kernels:
 @inline _atomic_lebesgue_stratum(c::M, x) where {M} =
@@ -330,9 +373,9 @@ function _superpos_logd(::_StratifiedAtomicLebesgue, cs::AbstractArray, x)
 end
 
 function _device_stratified_atomic_lse(cs::AbstractArray, x)
-    ps = map(c -> _atomic_lebesgue_stratum(c, x), cs)
-    pmax = reduce(max, ps)
-    scores = map((c, p) -> _selected_logd(p == pmax, c, x), cs, ps)
+    ps = _map_components(_atomic_lebesgue_stratum, cs, x)
+    pmax = maximum(ps)
+    scores = _materialize(_marginal_broadcast(_SelectedLogd(x), cs, ps .== pmax))
     _select(iszero(pmax), () -> _neg_inf_logd(x), () -> _logsumexp_components(scores))
 end
 
@@ -406,10 +449,10 @@ function _unattained_product_array(cs::AbstractArray, x)
 end
 
 function _device_stratified_product_lse(cs::AbstractArray, x)
-    ps = map(c -> _product_stratum(c, x), cs)
-    ptop = reduce(_join_strata, ps)
-    attained = iszero(ptop) | mapreduce(p -> p == ptop, |, ps)
-    scores = map((c, p) -> _selected_logd(p == ptop, c, x), cs, ps)
+    ps = _map_components(_product_stratum, cs, x)
+    ptop = reduce(|, ps; init = zero(eltype(ps)))
+    attained = iszero(ptop) | any(ps .== ptop)
+    scores = _materialize(_marginal_broadcast(_SelectedLogd(x), cs, ps .== ptop))
     _select(
         attained,
         () -> _select(
@@ -424,9 +467,10 @@ end
 function _device_unattained_product_lse(cs::AbstractArray, ps::AbstractArray, x)
     z = _neg_inf_logd(x)
     pv = vec(ps)
-    dom = vec(any(_strictly_dominated.(pv, permutedims(pv)); dims = 2))
-    raw = map(c -> _component_logd(c, x), vec(cs))
-    conflict = any((.!iszero.(pv)) .& (.!dom) .& (.!isneginf.(raw)))
+    dom = vec(any(_strictly_dominated.(pv, reshape(pv, 1, length(pv))); dims = 2))
+    keep = (.!iszero.(pv)) .& (.!dom)
+    scores = _materialize(_marginal_broadcast(_SelectedLogd(x), vec(cs), keep))
+    conflict = any(.!isneginf.(scores))
     ifelse(conflict, oftype(z, NaN), z)
 end
 
@@ -616,6 +660,7 @@ _functional_batched_lse_scores(scores::Tuple) =
 _functional_batched_lse_scores(scores::AbstractArray) =
     _functional_batched_lse(identity, scores)
 
+@inline _dynamic_float_eltype(::Type{<:Union{StaticInteger,StaticFloat64}}) = Float64
 @inline _dynamic_float_eltype(::Type{T}) where {T} =
     isconcretetype(T) && T <: Number ? typeof(float(dynamic(zero(T)))) : T
 @inline function _as_dynamic_float_batch(A::AbstractArray{T}) where {T}
@@ -657,7 +702,7 @@ function _host_batched_direct_lse(cs::AbstractArray, X::AbstractArray)
         fill!(r_buf, zero(T0))
         r_buf
     else
-        map(zero, m)
+        copyto!(similar(m, T0), Iterators.map(zero, m))
     end
     for i in Iterators.drop(eachindex(cs), 1)
         ℓ = _component_batch(cs, @inbounds(cs[i]), X)
@@ -727,12 +772,17 @@ end
 end
 
 @inline _all_roots_equal(::AbstractMeasure) = true
-@inline _all_roots_equal(J::MeasureJoin) =
-    J.equal_roots || all(Base.Fix1(_equal_roots, first(J.roots)), J.roots)
+@inline function _all_roots_equal(J::MeasureJoin)
+    isempty(J.roots) && return true
+    J.equal_roots && return true
+    J.roots isa AbstractArray && !_is_host_array(J.roots) && return false
+    all(Base.Fix1(_equal_roots, J.roots[begin]), J.roots)
+end
 
 _superpos_join_logd(cs, ::Any, x) = _superpos_logd(_DirectSum(), cs, x)
 function _superpos_join_logd(cs, J::MeasureJoin, x)
-    _all_roots_equal(J) && return _superpos_join_logd(cs, J.roots[begin], x)
+    isempty(cs) && return _neg_inf_logd(x)
+    _all_roots_equal(J) && return _superpos_join_logd(cs, nothing, x)
     _logsumexp_components(map(cs, J.roots) do cᵢ, rᵢ
         _rel_to_join(_component_logd(cᵢ, x), _log_djoin(J, rᵢ, x))
     end)
@@ -748,6 +798,11 @@ end
 @inline _rel_component_logd(μ, β, x) =
     _masked_logd(logdensity_rel(μ, β, x), _relative_support(μ, x))
 
+struct _RelComponentLogd{B} <: Function
+    β::B
+end
+@inline (f::_RelComponentLogd)(μ, x) = _rel_component_logd(μ, f.β, x)
+
 _superpos_logdensity_rel(s::SuperpositionMeasure, β, x) =
     _superpos_rel_reduce(values(s.components), β, x)
 @inline _superpos_rel_reduce(::Tuple{}, β, x) = _neg_inf_logd(x)
@@ -756,7 +811,8 @@ _superpos_logdensity_rel(s::SuperpositionMeasure, β, x) =
 function _superpos_rel_reduce(cs::AbstractArray, β, x)
     isempty(cs) && return _neg_inf_logd(x)
     if !_is_host_array(cs)
-        return _logsumexp_components(map(μ -> _rel_component_logd(μ, β, x), cs))
+        scores = _map_components(_RelComponentLogd(β), cs, x)
+        return _logsumexp_components(scores)
     end
     _lse_mapreduce(μ -> _rel_component_logd(μ, β, x), cs, x)
 end
@@ -777,16 +833,29 @@ function _pushfwd_impl(f, μ::SuperpositionMeasure, style::PushFwdStyle, varsize
     superpose(map(c -> _pushfwd_impl(f, c, style, varsize), μ.components))
 end
 
-basemeasure(μ::SuperpositionMeasure) = _measure_join(map(rootmeasure, values(μ.components)))
+function basemeasure(μ::SuperpositionMeasure)
+    cs = values(μ.components)
+    if cs isa AbstractArray && !_is_host_array(cs)
+        R = Core.Compiler.return_type(rootmeasure, Tuple{eltype(cs)})
+        Base.issingletontype(R) && return instance(R)
+        return _measure_join(_map_components((c, _) -> rootmeasure(c), cs, false))
+    end
+    _measure_join(map(rootmeasure, cs))
+end
 
 # Another component may support x even where the local representative of
 # this component extends beyond its support.
 function localmeasure(μ::SuperpositionMeasure, x)
-    cs = map(μ.components) do c
+    cs = μ.components
+    if cs isa AbstractArray && !_is_host_array(cs) &&
+            !(_pushfwd_root(μ) isa _LocalRootMeasure)
+        return μ
+    end
+    cs_loc = map(cs) do c
         m = localmeasure(c, x)
         m === c ? c : restrict(Base.Fix1(_relative_support, c), m)
     end
-    return SuperpositionMeasure(cs)
+    SuperpositionMeasure(cs_loc)
 end
 
 # Preserve each component's mixing weight while sampling its normalized law.
@@ -994,15 +1063,10 @@ function _sampling_pair(cs, ::A, ::B) where {A,B}
 end
 
 @inline insupportof(d::SuperpositionMeasure, x) =
-    mapreduce(
-        c -> _insupport_mask(insupportof(c, x)),
-        |,
-        values(d.components);
-        init = false,
-    )
+    _any_component((c, y) -> _insupport_mask(insupportof(c, y)), values(d.components), x)
 
 @inline _relative_support(d::SuperpositionMeasure, x) =
-    mapreduce(c -> _relative_support(c, x), |, values(d.components); init = false)
+    _any_component(_relative_support, values(d.components), x)
 
 @inline mspace_flatsize(μ::SuperpositionMeasure) = mspace_flatsize(typeof(μ))
 @inline mspace_flatsize(J::MeasureJoin) = mspace_flatsize(typeof(J))

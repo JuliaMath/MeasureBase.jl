@@ -131,8 +131,19 @@ _plain(x::Number) = Float64(x)
         @test Array(@jit logdensities(on_dev_mix, xr)) ≈ logdensities(StdNormal(), x)
         sp_prod = 0.4 * productmeasure((Dirac(0.0), StdNormal())) +
             0.6 * productmeasure((StdNormal(), StdNormal()))
-        test_traced((a, b) -> logdensityof(sp_prod, (a, b)), 0.0, 0.5)
-        test_traced((a, b) -> logdensityof(sp_prod, (a, b)), 0.3, 0.5)
+        r0, r3, r5 = map(Reactant.ConcreteRNumber, (0.0, 0.3, 0.5))
+        @test Float64(@jit logdensityof(sp_prod, (r0, r5))) ≈
+            logdensityof(sp_prod, (0.0, 0.5))
+        @test Float64(@jit logdensityof(sp_prod, (r3, r5))) ≈
+            logdensityof(sp_prod, (0.3, 0.5))
+        sp_pt = 0.4 * Dirac((0.0, 0.0)) +
+            0.6 * productmeasure((StdNormal(), StdNormal()))
+        @test Float64(@jit logdensityof(sp_pt, (r0, r0))) ≈ logdensityof(sp_pt, (0.0, 0.0))
+        @test Float64(@jit logdensityof(sp_pt, (r3, r5))) ≈ logdensityof(sp_pt, (0.3, 0.5))
+        @test Float64(@jit logdensityof(sp_pt, [r0, r0])) ≈ logdensityof(sp_pt, [0.0, 0.0])
+        @test Float64(@jit logdensityof(sp_pt, [r3, r5])) ≈ logdensityof(sp_pt, [0.3, 0.5])
+        test_traced(v -> logdensityof(Dirac((0.0, 0.0)), v), [0.0, 0.0])
+        test_traced(v -> logdensityof(Dirac((0.0, 0.0)), v), [0.3, 0.5])
     end
 
     # Likelihoods with scalar observations over struct arrays of traced

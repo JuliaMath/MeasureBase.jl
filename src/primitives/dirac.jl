@@ -73,6 +73,12 @@ function dirac end
 dirac(d::AbstractMeasure) = Dirac(rand(d))
 
 insupportof(d::Dirac, x) = x == d.x
+@inline insupportof(d::Dirac{<:NTuple{D,Number}}, x::NTuple{D,Number}) where {D} =
+    reduce(&, map(==, d.x, x); init = true)
+@inline insupportof(
+    d::Dirac{<:NamedTuple{names,<:NTuple{D,Number}}},
+    x::NamedTuple{names,<:NTuple{D,Number}},
+) where {names,D} = reduce(&, map(==, values(d.x), values(x)); init = true)
 
 const _TupleOrNamedDirac{D} =
     Dirac{<:Union{NTuple{D,Number},NamedTuple{<:Any,<:NTuple{D,Number}}}}
@@ -84,7 +90,12 @@ const _TupleOrNamedDirac{D} =
     length(x) == D || _throw_size_mismatch()
     vals = values(d.x)
     i0 = firstindex(x) - 1
-    all(ntuple(i -> @inbounds(x[i0 + i]) == vals[i], Val(D)))
+    idx = ntuple(identity, Val(D))
+    if _is_host_array(x)
+        mapreduce(i -> @inbounds(x[i0 + i]) == vals[i], &, idx; init = true)
+    else
+        mapreduce(i -> all(view(x, (i0 + i):(i0 + i)) .== vals[i]), &, idx; init = true)
+    end
 end
 
 @inline getdof(::Dirac) = static(0)
