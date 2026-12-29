@@ -469,7 +469,7 @@ MeasureBase.tpmeasure_split_combined(::_SwapCombine, α::AbstractMeasure, ba::Tu
             (atomic_prior, a -> (1 + a) * StdUniform(), 4.5, 2/3),
         )
             bind = mbind(kernel, prior, tuple)
-            @test massof(bind) ≈ total
+            @test MeasureBase.dynamic(massof(bind)) ≈ total
             law = normalize(bind)
             @test densityof(law, (2, 0.5)) ≈ prob
             draws = rand(Xoshiro(981), law^4096)

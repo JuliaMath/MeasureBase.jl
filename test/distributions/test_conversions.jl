@@ -80,7 +80,7 @@ using MeasureBase: logdensityof, massof, insupportof
         d = MixtureModel([Normal(-1.0, 1.0), Normal(2.0, 3.0)], [0.3, 0.7])
         m = asmeasure(d)
         @test probs(convert(Distribution, m)) ≈ probs(d)
-        @test massof(m) ≈ 1
+        @test MeasureBase.dynamic(massof(m)) ≈ 1
         @test massof(asmeasure(Normal())) == 1
         @test mean(rand(stblrng(), Float64, m^1000)) ≈ mean(d) atol = 0.3
 

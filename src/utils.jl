@@ -113,7 +113,9 @@ fcomp(f, ::typeof(identity)) = f
 fcomp(::typeof(identity), ::typeof(identity)) = identity
 
 isneginf(x) = isinf(x) & (x < zero(x))
+isneginf(x::StaticFloat64) = isneginf(dynamic(x))
 isposinf(x) = isinf(x) & (x > zero(x))
+isposinf(x::StaticFloat64) = isposinf(dynamic(x))
 
 # `cond ? f_true() : f_false()` for plain booleans, so the value not selected
 # is never computed. Other conditions (traced or on devices) select

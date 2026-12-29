@@ -247,7 +247,8 @@ Random.rand(rng::_EndpointRNG, ::Random.SamplerTrivial{Random.CloseOpen01{Float6
     # For singleton measure types equal measures combine into weighted measures:
     s2 = StdNormal() + StdNormal()
     @test s2 isa WeightedMeasure
-    @test exp(s2.logweight) ≈ 2
+    @test MeasureBase.dynamic(exp(s2.logweight)) ≈ 2
+    @test MeasureBase.dynamic(massof(s2)) ≈ 2 && !isnormalized(s2)
     @test basemeasure(s2) == StdNormal()
 end
 
