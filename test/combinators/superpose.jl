@@ -18,9 +18,14 @@ using FillArrays: Fill
 using JLArrays: JLArrays, JLArray, JLBackend
 using Random: Random, Xoshiro
 using StructArrays: StructArray
+import Pkg
 import ForwardDiff
 import Zygote
-import Mooncake
+@isdefined(TEST_MOONCAKE) ||
+    (const TEST_MOONCAKE = haskey(Pkg.project().dependencies, "Mooncake"))
+@static if TEST_MOONCAKE
+    import Mooncake
+end
 import Enzyme
 
 include(joinpath(@__DIR__, "..", "testutils.jl"))
@@ -927,8 +932,10 @@ end
         end
     end
 
-    mc_grad(f, z) =
-        Mooncake.value_and_gradient!!(Mooncake.prepare_gradient_cache(f, z), f, z)[2][2]
+    @static if TEST_MOONCAKE
+        mc_grad(f, z) =
+            Mooncake.value_and_gradient!!(Mooncake.prepare_gradient_cache(f, z), f, z)[2][2]
+    end
     enz_grad(f, z) = only(Enzyme.gradient(Enzyme.Reverse, Enzyme.Const(f), z))
 
     θ0 = [-0.5, -1.2, -0.8, -1.0, 0.3, 1.8, -0.2, 0.1, 0.4]
@@ -936,7 +943,9 @@ end
     for f in (mix_obj, mix_obj_point)
         @test ForwardDiff.gradient(f, θ0) ≈ g_ref
         @test Zygote.gradient(f, θ0)[1] ≈ g_ref
-        @test mc_grad(f, θ0) ≈ g_ref
+        @static if TEST_MOONCAKE
+            @test mc_grad(f, θ0) ≈ g_ref
+        end
         @test enz_grad(f, θ0) ≈ g_ref
     end
 
@@ -955,7 +964,9 @@ end
         g_m = ForwardDiff.gradient(mixed_ref, p0)
         @test ForwardDiff.gradient(mixed_active, p0) ≈ g_m
         @test Zygote.gradient(mixed_active, p0)[1] ≈ g_m
-        @test mc_grad(mixed_active, p0) ≈ g_m
+        @static if TEST_MOONCAKE
+            @test mc_grad(mixed_active, p0) ≈ g_m
+        end
         @test enz_grad(mixed_active, p0) ≈ g_m
     end
     function het_param_obj(θ)
@@ -968,7 +979,9 @@ end
     p_het = [-0.3, 0.5]
     g_het = ForwardDiff.gradient(het_param_obj, p_het)
     @test Zygote.gradient(het_param_obj, p_het)[1] ≈ g_het
-    @test mc_grad(het_param_obj, p_het) ≈ g_het
+    @static if TEST_MOONCAKE
+        @test mc_grad(het_param_obj, p_het) ≈ g_het
+    end
     function het_point_obj(θ)
         s = SuperpositionMeasure(AbstractMeasure[
             weightedmeasure(θ[1], StdNormal()),
@@ -997,7 +1010,9 @@ end
     for p4 in ([-0.2, -0.2, -0.2, -0.2], [0.1, -0.4, 0.3, -0.7])
         g4 = ForwardDiff.gradient(tuple4_obj, p4)
         @test Zygote.gradient(tuple4_obj, p4)[1] ≈ g4
-        @test mc_grad(tuple4_obj, p4) ≈ g4
+        @static if TEST_MOONCAKE
+            @test mc_grad(tuple4_obj, p4) ≈ g4
+        end
         @static if Sys.WORD_SIZE == 64
             @test enz_grad(tuple4_obj, p4) ≈ g4
         end
@@ -1019,7 +1034,9 @@ end
     ))
     g_x = ForwardDiff.gradient(obs_fn, xs)
     @test Zygote.gradient(obs_fn, xs)[1] ≈ g_x
-    @test mc_grad(obs_fn, xs) ≈ g_x
+    @static if TEST_MOONCAKE
+        @test mc_grad(obs_fn, xs) ≈ g_x
+    end
     @static if Sys.WORD_SIZE == 64
         @test enz_grad(obs_fn, xs) ≈ g_x
     end
@@ -1032,7 +1049,9 @@ end
         @test ForwardDiff.gradient(f, [0.5]) == [0.0]
         zg = Zygote.gradient(f, [0.5])[1]
         @test zg === nothing || zg == [0.0]
-        @test mc_grad(f, [0.5]) == [0.0]
+        @static if TEST_MOONCAKE
+            @test mc_grad(f, [0.5]) == [0.0]
+        end
         @static if Sys.WORD_SIZE == 64
             @test enz_grad(f, [0.5]) == [0.0]
         end
@@ -1041,7 +1060,9 @@ end
     g_slab = [ForwardDiff.derivative(a -> logpdf(Beta(a, 1.0), 0.25), 0.5)]
     @test ForwardDiff.gradient(f_slab, [0.5]) ≈ g_slab
     @test Zygote.gradient(f_slab, [0.5])[1] ≈ g_slab
-    @test mc_grad(f_slab, [0.5]) ≈ g_slab
+    @static if TEST_MOONCAKE
+        @test mc_grad(f_slab, [0.5]) ≈ g_slab
+    end
     @static if Sys.WORD_SIZE == 64
         @test enz_grad(f_slab, [0.5]) ≈ g_slab
     end
@@ -1056,10 +1077,14 @@ end
         (0.0, 0.25),
     )
     @test ForwardDiff.gradient(fp_origin, [0.5]) == [0.0]
-    @test mc_grad(fp_origin, [0.5]) == [0.0]
+    @static if TEST_MOONCAKE
+        @test mc_grad(fp_origin, [0.5]) == [0.0]
+    end
     @test ForwardDiff.gradient(fp_line, [0.5]) ≈ g_slab
     @test Zygote.gradient(fp_line, [0.5])[1] ≈ g_slab
-    @test mc_grad(fp_line, [0.5]) ≈ g_slab
+    @static if TEST_MOONCAKE
+        @test mc_grad(fp_line, [0.5]) ≈ g_slab
+    end
     @static if Sys.WORD_SIZE == 64
         @test enz_grad(fp_origin, [0.5]) == [0.0]
         @test enz_grad(fp_line, [0.5]) ≈ g_slab

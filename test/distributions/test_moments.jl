@@ -8,7 +8,13 @@ using Distributions
 using LinearAlgebra: Diagonal
 using AffineMaps: MulAdd, Mul
 using IntervalSets
-import ForwardDiff, Zygote, Mooncake
+import Pkg
+import ForwardDiff, Zygote
+@isdefined(TEST_MOONCAKE) ||
+    (const TEST_MOONCAKE = haskey(Pkg.project().dependencies, "Mooncake"))
+@static if TEST_MOONCAKE
+    import Mooncake
+end
 
 @testset "moments of distributions" begin
     for d in [Normal(0.3, 1.7), Gamma(2.0, 1.5), Beta(2.0, 3.0), Poisson(3.5), Laplace(0.2, 0.4)]
@@ -67,9 +73,11 @@ end
             reference = [(f(p + h) - f(p - h)) / 2e-5 for h in ([1e-5, 0.0], [0.0, 1e-5])]
             @test ForwardDiff.gradient(f, p) ≈ reference rtol = 1e-6 atol = 1e-9
             @test only(Zygote.gradient(f, p)) ≈ reference rtol = 1e-6 atol = 1e-9
-            cache = Mooncake.prepare_gradient_cache(f, p)
-            @test Mooncake.value_and_gradient!!(cache, f, p)[2][2] ≈ reference rtol = 1e-6 atol =
-                1e-9
+            @static if TEST_MOONCAKE
+                cache = Mooncake.prepare_gradient_cache(f, p)
+                @test Mooncake.value_and_gradient!!(cache, f, p)[2][2] ≈ reference rtol = 1e-6 atol =
+                    1e-9
+            end
         end
     end
 end

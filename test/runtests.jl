@@ -9,6 +9,7 @@ end
 # Reactant, Enzyme and LLVM must come from the same resolved test environment.
 const TEST_REACTANT = haskey(Pkg.project().dependencies, "Reactant") &&
     Sys.WORD_SIZE == 64 && (Sys.islinux() || Sys.isapple()) && isempty(VERSION.prerelease)
+const TEST_MOONCAKE = haskey(Pkg.project().dependencies, "Mooncake")
 
 using Test
 using Base.Iterators: take
@@ -43,7 +44,7 @@ include("smf.jl")
 include("moments.jl")
 include("domains.jl")
 
-include("test_mooncake.jl")
+TEST_MOONCAKE && include("test_mooncake.jl")
 include("test_zygote.jl")
 
 include("measure_operators.jl")
@@ -75,6 +76,8 @@ TEST_REACTANT && include("test_reactant.jl")
     extensions = Module[]
     for name in keys(project["extensions"])
         name == "MeasureBaseReactantExt" && !TEST_REACTANT && continue
+        name in ("MeasureBaseMooncakeExt", "MeasureBaseDistributionsMooncakeExt") &&
+            !TEST_MOONCAKE && continue
         ext = Base.get_extension(MeasureBase, Symbol(name))
         if name == "MeasureBaseSPIRVIntrinsicsExt"
             # JLArrays 0.5 loads the SPIR-V compiler on its PoCL backend.

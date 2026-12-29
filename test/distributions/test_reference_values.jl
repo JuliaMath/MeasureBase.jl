@@ -9,17 +9,33 @@ using LinearAlgebra
 using Distributions
 import AffineMaps
 using ArraysOfArrays: nestedview, flatview
-import ForwardDiff, Zygote, Mooncake
+import Pkg
+import ForwardDiff, Zygote
+@isdefined(TEST_MOONCAKE) ||
+    (const TEST_MOONCAKE = haskey(Pkg.project().dependencies, "Mooncake"))
+@static if TEST_MOONCAKE
+    import Mooncake
+end
 using SpecialFunctions: digamma, loggamma, logbeta
 
 using MeasureBase
 using MeasureBase: StdNormal, StdUniform, transport_to, logdensities, pushfwd
 
-const _derivatives = (
+const _base_derivatives = (
     ForwardDiff = (f, x) -> x isa Real ? ForwardDiff.derivative(f, x) : ForwardDiff.gradient(f, x),
     Zygote = (f, x) -> something(only(Zygote.gradient(f, x)), zero(x)),
-    Mooncake = (f, x) -> Mooncake.value_and_gradient!!(Mooncake.prepare_gradient_cache(f, x), f, x)[2][2],
 )
+const _derivatives = @static if TEST_MOONCAKE
+    merge(
+        _base_derivatives,
+        (
+            Mooncake = (f, x) ->
+                Mooncake.value_and_gradient!!(Mooncake.prepare_gradient_cache(f, x), f, x)[2][2],
+        ),
+    )
+else
+    _base_derivatives
+end
 
 @testset "reference values" begin
     @testset "count support with observation tangents" begin
