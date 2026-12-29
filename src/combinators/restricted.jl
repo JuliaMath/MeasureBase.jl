@@ -9,6 +9,7 @@ end
 @inline mspace_ndims(::Type{<:RestrictedMeasure{<:Any,M}}) where {M} = mspace_ndims(M)
 @inline stream_ndims(::Type{<:RestrictedMeasure{<:Any,M}}) where {M} = stream_ndims(M)
 @inline fixed_stream_size(::Type{<:RestrictedMeasure{<:Any,M}}) where {M} = fixed_stream_size(M)
+@inline _ref_descriptor(::Type{<:RestrictedMeasure{<:Any,M}}) where {M} = _ref_descriptor(M)
 
 # The density relative to the base is one on the restriction, the support
 # is handled by `insupportof`:

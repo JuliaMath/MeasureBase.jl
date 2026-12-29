@@ -225,6 +225,44 @@ end
 @inline _lebesgue_logd(μ::ProductMeasure{<:NamedTuple}, x) = sum(map(_lebesgue_logd, values(marginals(μ)), _named_values(μ, x)))
 _lebesgue_logd(μ::ProductMeasure, x) = sum(map(_lebesgue_logd, marginals(μ), x); init = zero(_logd_numtype(x)))
 
+@inline _ref_descriptor(::Type{<:ProductMeasure{T}}) where {T<:Tuple} =
+    _tuple_product_ref(T, Val(nothing))
+@inline _ref_descriptor(::Type{<:ProductMeasure{NamedTuple{names,T}}}) where {names,T<:Tuple} =
+    _tuple_product_ref(T, Val(names))
+@inline function _ref_descriptor(::Type{<:ProductMeasure{A}}) where {M,P,A<:AbstractArray{M,P}}
+    return _array_product_ref(_type_ref_summary(M), Val(P))
+end
+@inline _array_product_ref(::Any, ::Val) = _UnknownRefDesc()
+@inline _array_product_ref(::_UnitLebesgueDesc{K}, ::Val{P}) where {K,P} = _UnitLebesgueDesc{K + P,false}()
+@inline _array_product_ref(::_UnitCountingDesc{K}, ::Val{P}) where {K,P} = _UnitCountingDesc{K + P}()
+
+@generated function _tuple_product_ref(::Type{T}, ::Val{names}) where {T<:Tuple,names}
+    T isa DataType || return :(_UnknownRefDesc())
+    params = T.parameters
+    D = length(params)
+    (1 <= D <= 63 && !any(Base.isvarargtype, params)) || return :(_UnknownRefDesc())
+    qs = map(P -> :(_type_ref_summary($P)), params)
+    return Expr(
+        :block,
+        Expr(:meta, :inline),
+        :(_build_product_stratum(Val($D), Val($(QuoteNode(names))), UInt64(0), UInt64(1), $(qs...))),
+    )
+end
+
+@inline _build_product_stratum(::Val{D}, ::Val{names}, mask::UInt64, ::UInt64) where {D,names} =
+    _ProductStratumDesc{D,names,mask}()
+@inline function _build_product_stratum(
+    vD::Val{D}, vnames::Val{names}, mask::UInt64, bit::UInt64, ::_UnitLebesgueDesc{0,true}, rest...,
+) where {D,names}
+    return _build_product_stratum(vD, vnames, mask, bit << 1, rest...)
+end
+@inline function _build_product_stratum(
+    vD::Val{D}, vnames::Val{names}, mask::UInt64, bit::UInt64, ::_UnitCountingDesc{0}, rest...,
+) where {D,names}
+    return _build_product_stratum(vD, vnames, mask | bit, bit << 1, rest...)
+end
+@inline _build_product_stratum(::Val, ::Val, ::UInt64, ::UInt64, ::Any, rest...) = _UnknownRefDesc()
+
 # Named tuple products pair their marginals by name:
 @inline function logdensity_rel_def(μ::ProductMeasure{<:NamedTuple{names}}, ν::ProductMeasure{<:NamedTuple{names}}, x) where {names}
     sum(map(unsafe_logdensity_rel, values(marginals(μ)), values(marginals(ν)), _named_values(μ, x)))

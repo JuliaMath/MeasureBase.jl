@@ -120,6 +120,8 @@ end
 # generates at run time:
 using MeasureBase: fixed_stream_size, _pushfwd_varsize, _unit_bounds, _prob_floor
 using MeasureBase: mspace_ndims, stream_ndims, mspace_flatsize, preferred_stdmeasure, _unit_dof, _fused_marginals
+using MeasureBase: _ref_descriptor, _type_ref_summary, _collection_ref_summary, _superposition_plan, _runtime_array_plan
+using MeasureBase: _host_batched_direct_lse, _functional_batched_direct_lse
 @non_differentiable fixed_stream_size(::Type)
 @non_differentiable mspace_ndims(::Type)
 @non_differentiable stream_ndims(::Type)
@@ -127,9 +129,23 @@ using MeasureBase: mspace_ndims, stream_ndims, mspace_flatsize, preferred_stdmea
 @non_differentiable preferred_stdmeasure(::Type)
 @non_differentiable _unit_dof(::Type)
 @non_differentiable _fused_marginals(::Type)
+@non_differentiable _ref_descriptor(::Type)
+@non_differentiable _type_ref_summary(::Type)
+@non_differentiable _collection_ref_summary(::Type)
+@non_differentiable _superposition_plan(::Type)
+@non_differentiable _runtime_array_plan(::AbstractArray)
 @non_differentiable _pushfwd_varsize(ν)
 @non_differentiable _unit_bounds(p)
 @non_differentiable _prob_floor(p)
+
+function ChainRulesCore.rrule(
+    config::ChainRulesCore.RuleConfig{>:ChainRulesCore.HasReverseMode},
+    ::typeof(_host_batched_direct_lse),
+    cs::AbstractArray,
+    X::AbstractArray,
+)
+    return ChainRulesCore.rrule_via_ad(config, _functional_batched_direct_lse, cs, X)
+end
 
 using MeasureBase: check_dof, require_insupport, checked_arg, _checksupport, _insupport_mask
 

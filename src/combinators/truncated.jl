@@ -65,6 +65,7 @@ end
 @inline mspace_elsize(::TruncatedMeasure) = ()
 @inline mspace_flatsize(::TruncatedMeasure) = ()
 @inline mspace_flatsize(::Type{<:TruncatedMeasure}) = ()
+@inline _ref_descriptor(::Type{<:TruncatedMeasure{M}}) where {M} = _ref_descriptor(M)
 @inline getdof(::TruncatedMeasure) = static(1)
 @inline fast_dof(::TruncatedMeasure) = static(1)
 @inline preferred_stdmeasure(::Type{<:TruncatedMeasure}) = StdUniform

@@ -359,6 +359,28 @@ end
 
 @inline MeasureBase.basemeasure(m::DistributionMeasure) = rootmeasure(m)
 
+const _EuclideanArrayContinuous = Union{
+    Distributions.AbstractMvNormal,
+    Distributions.AbstractMvLogNormal,
+    Distributions.GenericMvTDist,
+}
+
+@inline MeasureBase._ref_descriptor(::Type{<:DistributionMeasure{<:ArrayLikeVariate{0},<:Continuous}}) =
+    MeasureBase._UnitLebesgueDesc{0,true}()
+@inline MeasureBase._ref_descriptor(::Type{<:DistributionMeasure{<:ArrayLikeVariate{K},<:Discrete}}) where {K} =
+    MeasureBase._UnitCountingDesc{K}()
+@inline MeasureBase._ref_descriptor(::Type{<:AsMeasure{<:Union{Dirichlet,Distributions.MvLogitNormal}}}) =
+    MeasureBase._UnitSimplexDesc()
+@inline MeasureBase._ref_descriptor(::Type{<:AsMeasure{<:_EuclideanArrayContinuous}}) =
+    MeasureBase._UnitLebesgueDesc{1,false}()
+@inline MeasureBase._ref_descriptor(::Type{<:AsMeasure{<:Distributions.LKJ}}) =
+    MeasureBase._UnitManifoldDesc{_CorrelationMatrices,2}()
+@inline MeasureBase._ref_descriptor(::Type{<:AsMeasure{<:Distributions.VonMisesFisher}}) =
+    MeasureBase._UnitManifoldDesc{_UnitSphere,1}()
+@inline MeasureBase._ref_descriptor(
+    ::Type{<:AsMeasure{<:Union{Distributions.InverseWishart,Distributions.MatrixBeta,Distributions.MatrixFDist}}},
+) = MeasureBase._UnitManifoldDesc{_PSDMatrices,2}()
+
 @inline MeasureBase.massof(::DistributionMeasure) = static(1.0)
 
 @inline MeasureBase.mspace_elsize(d::Distribution) = MeasureBase.NoMSpaceElementSize{typeof(d)}()

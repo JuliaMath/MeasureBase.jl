@@ -71,6 +71,11 @@ proxy(::Lebesgue{MeasureBase.RealValues}) = LebesgueBase()
 # Preserve public relative-density methods through localization of wrappers.
 localmeasure(μ::Lebesgue{RealValues}, ::Any) = μ
 
+@inline _root_kind(::Lebesgue{RealValues}) = _ContinuousRoot()
+@inline _lebesgue_logd(::Lebesgue{RealValues}, x) = zero(_logd_numtype(x))
+@inline _equal_roots(::LebesgueBase, ::Lebesgue{RealValues}) = true
+@inline _equal_roots(::Lebesgue{RealValues}, ::LebesgueBase) = true
+
 Base.:∘(::typeof(basemeasure), ::Type{Lebesgue}) = LebesgueBase()
 
 Base.show(io::IO, d::Lebesgue) = print(io, "Lebesgue(", d.support, ")")

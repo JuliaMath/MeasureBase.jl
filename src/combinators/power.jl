@@ -122,6 +122,17 @@ end
     pwr_size(μ) == pwr_size(ν) && _equal_roots(pwr_base(μ), pwr_base(ν))
 end
 
+@inline function _ref_descriptor(::Type{<:PowerMeasure{M,A}}) where {M,P,A<:NTuple{P,Any}}
+    return _power_ref_desc(_type_ref_summary(M), A, Val(P))
+end
+@inline _power_ref_desc(::Any, ::Type, ::Val) = _UnknownRefDesc()
+@inline _power_ref_desc(::_UnitCountingDesc{K}, ::Type, ::Val{P}) where {K,P} = _UnitCountingDesc{K + P}()
+@inline function _power_ref_desc(::_UnitLebesgueDesc{K,NonEmpty}, ::Type{A}, ::Val{P}) where {K,NonEmpty,A,P}
+    ne = NonEmpty && (A <: Tuple{Vararg{StaticOneToLike}}) && !tuple_type_any(_is_zero_static_oneto, A)
+    return _UnitLebesgueDesc{K + P,ne}()
+end
+@inline _is_zero_static_oneto(::Type{T}) where {T} = T <: StaticOneToLike{0}
+
 # The factors of equally shaped powers relate through their own base
 # measures. Flat numeric variates have the same factors as nested variates.
 @inline function logdensity_rel_def(μ::PowerMeasure, ν::PowerMeasure, x)

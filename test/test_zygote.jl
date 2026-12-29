@@ -108,6 +108,8 @@ using MeasureBase: asmeasure, normalize
         traits = (
             MeasureBase.mspace_ndims, MeasureBase.stream_ndims, MeasureBase.mspace_flatsize,
             MeasureBase.preferred_stdmeasure, MeasureBase.fixed_stream_size, MeasureBase._fused_marginals,
+            MeasureBase._ref_descriptor, MeasureBase._type_ref_summary,
+            MeasureBase._collection_ref_summary, MeasureBase._superposition_plan,
         )
         for f in traits, M in Ms
             y, _ = @inferred Zygote.pullback(f, M)
