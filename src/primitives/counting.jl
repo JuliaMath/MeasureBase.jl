@@ -59,6 +59,11 @@ const _ScalarCounting = Counting{<:Union{IntegerValues,BoundedInts,_ScalarCounti
 @inline mspace_flatsize(::_ScalarCounting) = ()
 @inline mspace_flatsize(::Type{<:_ScalarCounting}) = ()
 
+@inline _ref_descriptor(::Type{CountingBase}) = _UnitCountingRef{0}()
+@inline _ref_descriptor(::Type{<:_ScalarCounting}) = _UnitCountingRef{0}()
+@inline _root_insupport(::CountingBase, ::Any) = true
+@inline _root_insupport(μ::Counting, x) = _insupport_mask(insupportof(μ, x))
+
 testvalue(::Type{T}, d::Counting) where {T} = testvalue(T, d.support)
 function testvalue(::Type{T}, d::Counting{<:Union{AbstractRange{<:Number},AbstractSet{<:Number},AbstractVector{<:Number}}}) where {T}
     isempty(d.support) ? zero(T) : convert(T, first(d.support))

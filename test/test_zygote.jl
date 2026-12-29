@@ -105,15 +105,21 @@ using MeasureBase: asmeasure, normalize
             StdNormal(), StdNormal()^3, asmeasure(Normal(0.3, 1.7)),
             MeasureBase.productmeasure((StdNormal(), StdUniform())),
         ))
-        traits = (
-            MeasureBase.mspace_ndims, MeasureBase.stream_ndims, MeasureBase.mspace_flatsize,
-            MeasureBase.preferred_stdmeasure, MeasureBase.fixed_stream_size, MeasureBase._fused_marginals,
+        Cs = (Tuple{Ms[1],Ms[3]}, Vector{Ms[1]})
+        measure_traits = (
+            MeasureBase.mspace_ndims, MeasureBase.stream_ndims,
+            MeasureBase.mspace_flatsize, MeasureBase.preferred_stdmeasure,
+            MeasureBase.fixed_stream_size, MeasureBase._fused_marginals,
             MeasureBase._ref_descriptor, MeasureBase._type_ref_summary,
-            MeasureBase._collection_ref_summary, MeasureBase._superposition_plan,
         )
-        for f in traits, M in Ms
+        for f in measure_traits, M in Ms
             y, _ = @inferred Zygote.pullback(f, M)
             @test y === f(M)
+        end
+        for f in (MeasureBase._collection_ref_summary, MeasureBase._superpos_plan),
+            C in (Ms..., Cs...)
+            y, _ = @inferred Zygote.pullback(f, C)
+            @test y === f(C)
         end
     end
 end

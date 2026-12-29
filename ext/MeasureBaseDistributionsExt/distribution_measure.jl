@@ -344,6 +344,28 @@ struct _UnitSphere end
 @inline MeasureBase.rootmeasure(m::AsMeasure{<:Distributions.DiscreteNonParametric}) = _atoms_root(m.obj)
 @inline _atoms_root(::Distributions.DiscreteNonParametric{<:Integer}) = Counting()
 @inline _atoms_root(d::Distributions.DiscreteNonParametric) = Counting(Distributions.support(d))
+@inline MeasureBase.rootmeasure(
+    m::AsMeasure{<:Distributions.Truncated{<:Distributions.DiscreteNonParametric,Discrete}},
+) = _atoms_root(m.obj)
+@inline _atoms_root(
+    ::Distributions.Truncated{<:Distributions.DiscreteNonParametric{<:Integer},Discrete},
+) = Counting()
+@inline function _atoms_root(
+    d::Distributions.Truncated{<:Distributions.DiscreteNonParametric,Discrete},
+)
+    supp = Distributions.support(d.untruncated)
+    Counting(filter(Base.Fix1(Distributions.insupport, d), supp))
+end
+@inline function MeasureBase.rootmeasure(
+    m::AsMeasure{<:Distributions.AffineDistribution{<:Real,Discrete}},
+)
+    d = m.obj
+    f = MeasureBase.InverseFunctions.setinverse(
+        x -> muladd(d.σ, x, d.μ),
+        y -> (y - d.μ) / d.σ,
+    )
+    pushfwd(f, rootmeasure(asmeasure(d.ρ)), MeasureBase.PushfwdRootMeasure())
+end
 
 @inline function MeasureBase._atom_candidate(m::AsMeasure{<:Distributions.DiscreteNonParametric}, x)
     s = Distributions.support(m.obj)
@@ -359,27 +381,59 @@ end
 
 @inline MeasureBase.basemeasure(m::DistributionMeasure) = rootmeasure(m)
 
-const _EuclideanArrayContinuous = Union{
-    Distributions.AbstractMvNormal,
-    Distributions.AbstractMvLogNormal,
-    Distributions.GenericMvTDist,
+# Closed Euclidean and integer-lattice distribution families whose static
+# type guarantees a unit Lebesgue or unit counting root measure:
+const _EuclideanScalarDist = Union{
+    Normal,Uniform,Exponential,Logistic,Cauchy,Laplace,LogNormal,Weibull,
+    Gamma,Beta,Distributions.TDist,Distributions.Chisq,Distributions.Erlang,
+    Distributions.InverseGamma,Distributions.InverseGaussian,Distributions.BetaPrime,
+    Distributions.FDist,Distributions.Frechet,Distributions.Gumbel,Distributions.Pareto,
+    Distributions.Rayleigh,Distributions.LogitNormal,Distributions.VonMises,
+    Distributions.Arcsine,Distributions.TriangularDist,Distributions.SymTriangularDist,
+    Distributions.GeneralizedExtremeValue,Distributions.GeneralizedPareto,
+    Distributions.Kumaraswamy,Distributions.Levy,Distributions.NormalCanon,
+    Distributions.NormalInverseGaussian,Distributions.NoncentralBeta,
+    Distributions.NoncentralChisq,Distributions.NoncentralF,Distributions.NoncentralT,
+}
+const _IntScalarDist = Union{
+    Poisson,Bernoulli,Distributions.Binomial,Distributions.Geometric,
+    Distributions.NegativeBinomial,Distributions.BetaBinomial,
+    Distributions.DiscreteUniform,Distributions.Hypergeometric,
+    Distributions.PoissonBinomial,Distributions.Skellam,
+}
+const _EuclideanArrayDist = Union{
+    AbstractMvNormal,Distributions.AbstractMvLogNormal,Distributions.AbstractMvTDist,
 }
 
-@inline MeasureBase._ref_descriptor(::Type{<:DistributionMeasure{<:ArrayLikeVariate{0},<:Continuous}}) =
-    MeasureBase._UnitLebesgueDesc{0,true}()
-@inline MeasureBase._ref_descriptor(::Type{<:DistributionMeasure{<:ArrayLikeVariate{K},<:Discrete}}) where {K} =
-    MeasureBase._UnitCountingDesc{K}()
-@inline MeasureBase._ref_descriptor(::Type{<:AsMeasure{<:Union{Dirichlet,Distributions.MvLogitNormal}}}) =
-    MeasureBase._UnitSimplexDesc()
-@inline MeasureBase._ref_descriptor(::Type{<:AsMeasure{<:_EuclideanArrayContinuous}}) =
-    MeasureBase._UnitLebesgueDesc{1,false}()
-@inline MeasureBase._ref_descriptor(::Type{<:AsMeasure{<:Distributions.LKJ}}) =
-    MeasureBase._UnitManifoldDesc{_CorrelationMatrices,2}()
-@inline MeasureBase._ref_descriptor(::Type{<:AsMeasure{<:Distributions.VonMisesFisher}}) =
-    MeasureBase._UnitManifoldDesc{_UnitSphere,1}()
+const _CountArrayDist = Union{Distributions.Multinomial,Distributions.DirichletMultinomial}
+
+@inline MeasureBase._ref_descriptor(::Type{<:AsMeasure{<:_EuclideanScalarDist}}) =
+    MeasureBase._UnitLebesgueRef{0,true}()
+@inline MeasureBase._ref_descriptor(::Type{<:AsMeasure{<:_IntScalarDist}}) =
+    MeasureBase._UnitCountingRef{0}()
 @inline MeasureBase._ref_descriptor(
-    ::Type{<:AsMeasure{<:Union{Distributions.InverseWishart,Distributions.MatrixBeta,Distributions.MatrixFDist}}},
-) = MeasureBase._UnitManifoldDesc{_PSDMatrices,2}()
+    ::Type{<:AsMeasure{<:Distributions.DiscreteNonParametric}},
+) = MeasureBase._UnitCountingRef{0}()
+@inline MeasureBase._ref_descriptor(::Type{<:AsMeasure{<:_CountArrayDist}}) =
+    MeasureBase._UnitCountingRef{1}()
+@inline MeasureBase._ref_descriptor(::Type{<:AsMeasure{<:_EuclideanArrayDist}}) =
+    MeasureBase._UnitLebesgueRef{1,false}()
+@inline MeasureBase._ref_descriptor(
+    ::Type{<:AsMeasure{<:Distributions.Truncated{D,Continuous}}},
+) where {D} = MeasureBase._type_ref_summary(AsMeasure{D})
+@inline MeasureBase._ref_descriptor(
+    ::Type{<:AsMeasure{<:Distributions.Truncated{D,Discrete}}},
+) where {D<:Union{_IntScalarDist,Distributions.DiscreteNonParametric}} =
+    MeasureBase._UnitCountingRef{0}()
+@inline MeasureBase._ref_descriptor(
+    ::Type{<:AsMeasure{<:Distributions.AffineDistribution{<:Real,Continuous,D}}},
+) where {D} = MeasureBase._type_ref_summary(AsMeasure{D})
+@inline function MeasureBase._ref_descriptor(
+    ::Type{<:AsMeasure{<:Distributions.AbstractMixtureModel{Univariate,Continuous,C}}},
+) where {C}
+    s = MeasureBase._type_ref_summary(AsMeasure{C})
+    s === MeasureBase._UnitLebesgueRef{0,true}() ? s : MeasureBase._UnknownRef()
+end
 
 @inline MeasureBase.massof(::DistributionMeasure) = static(1.0)
 

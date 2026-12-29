@@ -79,6 +79,8 @@ end
 @inline mspace_ndims(::Type{<:WeightedMeasure{<:Any,M}}) where {M} = mspace_ndims(M)
 @inline stream_ndims(::Type{<:WeightedMeasure{<:Any,M}}) where {M} = stream_ndims(M)
 @inline fixed_stream_size(::Type{<:WeightedMeasure{<:Any,M}}) where {M} = fixed_stream_size(M)
+@inline _ref_descriptor(::Type{<:WeightedMeasure{<:Any,M}}) where {M} = _type_ref_summary(M)
+@inline _root_insupport(μ::WeightedMeasure, x) = _root_insupport(μ.base, x)
 
 function massof(w::WeightedMeasure)
     m = massof(w.base)

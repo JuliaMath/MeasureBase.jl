@@ -153,3 +153,24 @@ Adapt.adapt_structure(to, μ::Dirac) = Dirac(Adapt.adapt(to, μ.x))
 # agree with each other where both have mass and are singular relative to
 # Lebesgue measure:
 @inline _root_kind(::Union{Counting,CountingBase,Dirac}) = _AtomicRoot()
+
+@inline _ref_descriptor(::Type{<:Dirac{<:Number}}) = _UnitCountingRef{0}()
+@inline _ref_descriptor(::Type{<:Dirac{<:AbstractArray{<:Number,K}}}) where {K} =
+    _UnitCountingRef{K}()
+@inline function _ref_descriptor(::Type{<:Dirac{T}}) where {D,T<:NTuple{D,Number}}
+    if 1 <= D <= 63
+        _ProductStratumRef{D,nothing,(UInt64(1) << D) - UInt64(1)}()
+    else
+        _UnknownRef()
+    end
+end
+@inline function _ref_descriptor(
+    ::Type{<:Dirac{NamedTuple{names,T}}},
+) where {names,D,T<:NTuple{D,Number}}
+    if 1 <= D <= 63
+        _ProductStratumRef{D,names,(UInt64(1) << D) - UInt64(1)}()
+    else
+        _UnknownRef()
+    end
+end
+@inline _root_insupport(μ::Dirac, x) = _insupport_mask(insupportof(μ, x))

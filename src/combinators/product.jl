@@ -218,56 +218,106 @@ end
 # (see `_root_kind`), other roots if the kinds differ. Their densities
 # relative to Lebesgue measure add up over the marginals:
 @inline _root_kind(μ::ProductMeasure) = _common_root_kind(values(marginals(μ)))
-@inline _common_root_kind(mar) = isempty(mar) ? _OtherRoot() : mapreduce(_root_kind, _join_root_kinds, mar)
+@inline _common_root_kind(mar) =
+    isempty(mar) ? _AtomicRoot() : mapreduce(_root_kind, _join_root_kinds, mar)
 @inline _join_root_kinds(a::K, ::K) where {K} = a
 @inline _join_root_kinds(::Any, ::Any) = _OtherRoot()
 @inline _lebesgue_logd(μ::ProductMeasure{<:Tuple}, x) = sum(map(_lebesgue_logd, marginals(μ), _product_variate(μ, x)))
 @inline _lebesgue_logd(μ::ProductMeasure{<:NamedTuple}, x) = sum(map(_lebesgue_logd, values(marginals(μ)), _named_values(μ, x)))
 _lebesgue_logd(μ::ProductMeasure, x) = sum(map(_lebesgue_logd, marginals(μ), x); init = zero(_logd_numtype(x)))
 
+# Tuple products of scalar unit Lebesgue and counting measures carry the
+# bitmask of their atomic coordinates:
 @inline _ref_descriptor(::Type{<:ProductMeasure{T}}) where {T<:Tuple} =
     _tuple_product_ref(T, Val(nothing))
-@inline _ref_descriptor(::Type{<:ProductMeasure{NamedTuple{names,T}}}) where {names,T<:Tuple} =
-    _tuple_product_ref(T, Val(names))
-@inline function _ref_descriptor(::Type{<:ProductMeasure{A}}) where {M,P,A<:AbstractArray{M,P}}
-    return _array_product_ref(_type_ref_summary(M), Val(P))
-end
-@inline _array_product_ref(::Any, ::Val) = _UnknownRefDesc()
-@inline _array_product_ref(::_UnitLebesgueDesc{K}, ::Val{P}) where {K,P} = _UnitLebesgueDesc{K + P,false}()
-@inline _array_product_ref(::_UnitCountingDesc{K}, ::Val{P}) where {K,P} = _UnitCountingDesc{K + P}()
+@inline _ref_descriptor(
+    ::Type{<:ProductMeasure{NamedTuple{names,T}}},
+) where {names,T<:Tuple} = _tuple_product_ref(T, Val(names))
+@inline _ref_descriptor(::Type{<:ProductMeasure{A}}) where {M,P,A<:AbstractArray{M,P}} =
+    _array_product_ref(_type_ref_summary(M), Val(P))
+@inline _array_product_ref(::Any, ::Val) = _UnknownRef()
+@inline _array_product_ref(::_UnitLebesgueRef{K,true}, ::Val{P}) where {K,P} =
+    _UnitLebesgueRef{K + P,false}()
+@inline _array_product_ref(::_UnitCountingRef{K}, ::Val{P}) where {K,P} =
+    _UnitCountingRef{K + P}()
 
 @generated function _tuple_product_ref(::Type{T}, ::Val{names}) where {T<:Tuple,names}
-    T isa DataType || return :(_UnknownRefDesc())
+    T isa DataType || return :(_UnknownRef())
     params = T.parameters
     D = length(params)
-    (1 <= D <= 63 && !any(Base.isvarargtype, params)) || return :(_UnknownRefDesc())
+    (1 <= D <= 63 && !any(Base.isvarargtype, params)) || return :(_UnknownRef())
     qs = map(P -> :(_type_ref_summary($P)), params)
-    return Expr(
+    Expr(
         :block,
         Expr(:meta, :inline),
-        :(_build_product_stratum(Val($D), Val($(QuoteNode(names))), UInt64(0), UInt64(1), $(qs...))),
+        :(
+            _product_ref_from_mask(
+                Val($D),
+                Val($(QuoteNode(names))),
+                _product_stratum_mask(Val(UInt64(0)), Val(UInt64(1)), $(qs...)),
+            )
+        ),
     )
 end
 
-@inline _build_product_stratum(::Val{D}, ::Val{names}, mask::UInt64, ::UInt64) where {D,names} =
-    _ProductStratumDesc{D,names,mask}()
-@inline function _build_product_stratum(
-    vD::Val{D}, vnames::Val{names}, mask::UInt64, bit::UInt64, ::_UnitLebesgueDesc{0,true}, rest...,
-) where {D,names}
-    return _build_product_stratum(vD, vnames, mask, bit << 1, rest...)
-end
-@inline function _build_product_stratum(
-    vD::Val{D}, vnames::Val{names}, mask::UInt64, bit::UInt64, ::_UnitCountingDesc{0}, rest...,
-) where {D,names}
-    return _build_product_stratum(vD, vnames, mask | bit, bit << 1, rest...)
-end
-@inline _build_product_stratum(::Val, ::Val, ::UInt64, ::UInt64, ::Any, rest...) = _UnknownRefDesc()
+@inline _product_stratum_mask(::Val{M}, ::Val) where {M} = Val(M)
+@inline _product_stratum_mask(
+    ::Val{M},
+    ::Val{B},
+    ::_UnitLebesgueRef{0,true},
+    rest...,
+) where {M,B} = _product_stratum_mask(Val(M), Val(B << 1), rest...)
+@inline _product_stratum_mask(
+    ::Val{M},
+    ::Val{B},
+    ::_UnitCountingRef{0},
+    rest...,
+) where {M,B} = _product_stratum_mask(Val(M | B), Val(B << 1), rest...)
+@inline _product_stratum_mask(::Val, ::Val, ::Any, rest...) = nothing
+
+@inline _product_ref_from_mask(::Val{D}, ::Val{names}, ::Val{M}) where {D,names,M} =
+    _ProductStratumRef{D,names,M}()
+@inline _product_ref_from_mask(::Val, ::Val, ::Nothing) = _UnknownRef()
 
 # Named tuple products pair their marginals by name:
 @inline function logdensity_rel_def(μ::ProductMeasure{<:NamedTuple{names}}, ν::ProductMeasure{<:NamedTuple{names}}, x) where {names}
     sum(map(unsafe_logdensity_rel, values(marginals(μ)), values(marginals(ν)), _named_values(μ, x)))
 end
 @inline logdensity_rel_def(::ProductMeasure{<:NamedTuple}, ::ProductMeasure{<:NamedTuple}, ::Any) = _throw_marginal_mismatch()
+
+# Point masses on tuples and named tuples are products of scalar point masses:
+@inline function logdensity_rel_def(
+    μ::Dirac{<:NTuple{N,Any}},
+    ν::ProductMeasure{<:NTuple{N,Any}},
+    x,
+) where {N}
+    xs = _product_variate(ν, x)
+    sum(map((a, m, xi) -> unsafe_logdensity_rel(Dirac(a), m, xi), μ.x, marginals(ν), xs))
+end
+@inline function logdensity_rel_def(
+    μ::ProductMeasure{<:NTuple{N,Any}},
+    ν::Dirac{<:NTuple{N,Any}},
+    x,
+) where {N}
+    xs = _product_variate(μ, x)
+    sum(map((m, a, xi) -> unsafe_logdensity_rel(m, Dirac(a), xi), marginals(μ), ν.x, xs))
+end
+@inline function logdensity_rel_def(
+    μ::Dirac{<:NamedTuple{names}},
+    ν::ProductMeasure{<:NamedTuple{names}},
+    x,
+) where {names}
+    vals, mar = _named_values(ν, x), values(marginals(ν))
+    sum(map((a, m, xi) -> unsafe_logdensity_rel(Dirac(a), m, xi), values(μ.x), mar, vals))
+end
+@inline function logdensity_rel_def(
+    μ::ProductMeasure{<:NamedTuple{names}},
+    ν::Dirac{<:NamedTuple{names}},
+    x,
+) where {names}
+    vals, mar = _named_values(μ, x), values(marginals(μ))
+    sum(map((m, a, xi) -> unsafe_logdensity_rel(m, Dirac(a), xi), mar, values(ν.x), vals))
+end
 
 _mspace_names(μ::ProductMeasure{<:NamedTuple{names}}) where {names} = names
 

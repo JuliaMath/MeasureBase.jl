@@ -76,6 +76,15 @@ localmeasure(μ::Lebesgue{RealValues}, ::Any) = μ
 @inline _equal_roots(::LebesgueBase, ::Lebesgue{RealValues}) = true
 @inline _equal_roots(::Lebesgue{RealValues}, ::LebesgueBase) = true
 
+@inline _ref_descriptor(::Type{LebesgueBase}) = _UnitLebesgueRef{0,true}()
+@inline _ref_descriptor(::Type{<:Lebesgue{RealValues}}) = _UnitLebesgueRef{0,true}()
+@inline _ref_descriptor(::Type{<:Lebesgue{<:IntervalSets.AbstractInterval}}) =
+    _UnitLebesgueRef{0,true}()
+@inline _root_insupport(
+    ::Union{LebesgueBase,Lebesgue{RealValues},Lebesgue{<:IntervalSets.AbstractInterval}},
+    ::Any,
+) = true
+
 Base.:∘(::typeof(basemeasure), ::Type{Lebesgue}) = LebesgueBase()
 
 Base.show(io::IO, d::Lebesgue) = print(io, "Lebesgue(", d.support, ")")

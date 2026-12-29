@@ -25,7 +25,8 @@ struct MeasureJoin{R} <: AbstractMeasure
     equal_roots::Bool
 
     MeasureJoin(roots::Tuple) = new{typeof(roots)}(roots, false)
-    MeasureJoin(roots::AbstractArray) = new{typeof(roots)}(roots, allequal(roots))
+    MeasureJoin(roots::AbstractArray) =
+        new{typeof(roots)}(roots, _is_host_array(roots) && allequal(roots))
 end
 
 Base.:(==)(a::MeasureJoin, b::MeasureJoin) = a.roots == b.roots
@@ -37,25 +38,31 @@ function Pretty.tile(J::MeasureJoin)
 end
 
 # Roots of identical singleton types are equal, their join is the root:
-@inline _measure_join(roots::Tuple{R,Vararg{R}}) where {R} = Base.issingletontype(R) ? first(roots) : MeasureJoin(roots)
+@inline _measure_join(::Tuple{}) = TrivialMeasure()
+@inline _measure_join(roots::Tuple{R,Vararg{R}}) where {R} =
+    Base.issingletontype(R) ? first(roots) : MeasureJoin(roots)
 @inline _measure_join(roots::Tuple) = MeasureJoin(roots)
-@inline _measure_join(roots::AbstractArray{R}) where {R} = Base.issingletontype(R) ? instance(R) : MeasureJoin(roots)
+@inline _measure_join(roots::AbstractArray{R}) where {R} =
+    Base.issingletontype(R) ? instance(R) : MeasureJoin(roots)
 
 basemeasure(J::MeasureJoin) = J
 logdensity_def(::MeasureJoin, x) = zero(_logd_numtype(x))
 
-@inline insupportof(J::MeasureJoin, x) = mapreduce(r -> _insupport_mask(insupportof(r, x)), |, J.roots)
+@inline insupportof(J::MeasureJoin, x) =
+    mapreduce(r -> _insupport_mask(insupportof(r, x)), |, J.roots; init = false)
 
 # The log-density of the join relative to a measure ν, the largest
 # log-density of the joined roots relative to ν, roots without mass at `x`
-# excluded:
+# excluded. An infinite dominating ratio absorbs incomparable NaN ratios:
 @inline function _log_djoin(J::MeasureJoin, ν, x)
     J.equal_roots && return logdensity_rel(J.roots[begin], ν, x)
     _max_logd(r -> _masked_logd(logdensity_rel(r, ν, x), insupportof(r, x)), J.roots)
 end
 
-@inline _max_logd(f::F, roots::Tuple) where {F} = reduce(max, map(f, roots))
-@inline _max_logd(f::F, roots::AbstractArray) where {F} = mapreduce(f, max, roots)
+@inline _join_max(a, b) =
+    ifelse(isposinf(a) | isposinf(b), oftype(a + zero(b), Inf), max(a, b))
+@inline _max_logd(f::F, roots::Tuple) where {F} = reduce(_join_max, map(f, roots))
+@inline _max_logd(f::F, roots::AbstractArray) where {F} = mapreduce(f, _join_max, roots)
 
 @inline logdensity_rel_def(J::MeasureJoin, ν, x) = _log_djoin(J, ν, x)
 @inline logdensity_rel_def(ν, J::MeasureJoin, x) = -_log_djoin(J, ν, x)
@@ -133,134 +140,115 @@ end
 end
 
 
-# Static reference descriptors and collection-level superposition plans.
-#
-# Measures whose roots are restrictions of a common ambient reference with
-# unit density on their supports require no relative-density corrections
-# (`_DirectSumPlan`), even when the root objects themselves differ (e.g.
-# distinct `Dirac` atoms, `LebesgueBase` and `Lebesgue(ℝ)`, or `Counting`
-# lattices). Collections mixing unit atomic and unit Lebesgue references, or
-# tuple products with differing atomic-coordinate bitmasks, use the
-# constant-state semilattice accumulator `_StratifiedAcc`.
+# Mergeable `log1p`-based log-sum-exp accumulator representing
+# `exp(m) * (1 + r)` with identity `(-Inf, 0)`:
+struct _LogSumAcc{T}
+    m::T
+    r::T
 
-abstract type _RefDescriptor end
-struct _UnknownRefDesc <: _RefDescriptor end
-struct _UnitLebesgueDesc{K,NonEmpty} <: _RefDescriptor end
-struct _UnitCountingDesc{K} <: _RefDescriptor end
-struct _UnitSimplexDesc <: _RefDescriptor end
-struct _UnitManifoldDesc{Space,K} <: _RefDescriptor end
-struct _ProductStratumDesc{D,Names,Mask} <: _RefDescriptor end
-
-struct _MixedAtomicLebesgueSummary{K} <: _RefDescriptor end
-struct _MixedProductSummary{D,Names} <: _RefDescriptor end
-
-@inline _ref_descriptor(::Type) = _UnknownRefDesc()
-@inline _ref_descriptor(::Type{LebesgueBase}) = _UnitLebesgueDesc{0,true}()
-@inline _ref_descriptor(::Type{<:Lebesgue{RealValues}}) = _UnitLebesgueDesc{0,true}()
-@inline _ref_descriptor(::Type{<:Lebesgue{<:IntervalSets.AbstractInterval}}) = _UnitLebesgueDesc{0,true}()
-@inline _ref_descriptor(::Type{<:_SimplexLebesgue}) = _UnitSimplexDesc()
-@inline _ref_descriptor(::Type{CountingBase}) = _UnitCountingDesc{0}()
-@inline _ref_descriptor(::Type{<:_ScalarCounting}) = _UnitCountingDesc{0}()
-@inline _ref_descriptor(::Type{<:Dirac{<:Number}}) = _UnitCountingDesc{0}()
-@inline _ref_descriptor(::Type{<:Dirac{<:AbstractArray{<:Number,K}}}) where {K} = _UnitCountingDesc{K}()
-@inline function _ref_descriptor(::Type{<:Dirac{T}}) where {D,T<:NTuple{D,Number}}
-    return 1 <= D <= 63 ? _ProductStratumDesc{D,nothing,(UInt64(1) << D) - UInt64(1)}() : _UnknownRefDesc()
+    @inline function _LogSumAcc(m, r)
+        m, r = promote(m, r)
+        new{typeof(m)}(m, r)
+    end
 end
-@inline function _ref_descriptor(::Type{<:Dirac{NamedTuple{names,T}}}) where {names,D,T<:NTuple{D,Number}}
-    return 1 <= D <= 63 ? _ProductStratumDesc{D,names,(UInt64(1) << D) - UInt64(1)}() : _UnknownRefDesc()
-end
-@inline _ref_descriptor(::Type{<:StdMeasure}) = _UnitLebesgueDesc{0,true}()
-@inline _ref_descriptor(::Type{<:WeightedMeasure{<:Any,M}}) where {M} = _ref_descriptor(M)
-@inline _ref_descriptor(::Type{<:NormalizedMeasure{M}}) where {M} = _ref_descriptor(M)
-@inline _ref_descriptor(::Type{<:DensityMeasure{<:Any,B}}) where {B} = _ref_descriptor(B)
 
-@inline function _ref_descriptor(::Type{MU}) where {F,I,M,MU<:PushforwardMeasure{F,I,M,AdaptRootMeasure}}
-    (F <: Union{TransportFunction,NoInverse} || I <: NoInverse) && return _UnknownRefDesc()
-    return _adapted_pushfwd_ref(_type_ref_summary(M), mspace_ndims(MU))
-end
-@inline _adapted_pushfwd_ref(::Any, ::Any) = _UnknownRefDesc()
-@inline _adapted_pushfwd_ref(d::_UnitLebesgueDesc{K}, n::Int) where {K} = n == K ? d : _UnknownRefDesc()
+@inline _lse_singleton(ℓ) = _LogSumAcc(ℓ, zero(ℓ))
 
-@inline function _ref_descriptor(::Type{MU}) where {F,I,M,MU<:PushforwardMeasure{F,I,M,PushfwdRootMeasure}}
-    (F <: NoInverse || I <: NoInverse) && return _UnknownRefDesc()
-    return _pushed_root_ref(_type_ref_summary(M), mspace_ndims(MU))
+@inline function _lse_step(am, ar, bm)
+    am, bm, ar = promote(am, bm, ar)
+    swap = bm > am
+    hi_m = ifelse(swap, bm, am)
+    lo_m = ifelse(swap, am, bm)
+    finite_hi = isfinite(hi_m)
+    safe_hi = ifelse(finite_hi, hi_m, zero(hi_m))
+    safe_lo = ifelse(finite_hi, lo_m, oftype(lo_m, -Inf))
+    e = exp(safe_lo - safe_hi)
+    r_raw = ifelse(swap, muladd(ar, e, e), ar + e)
+    any_nan = isnan(am) | isnan(bm)
+    nan_val = ifelse(isnan(am), am, bm)
+    ifelse(any_nan, nan_val, hi_m), ifelse(any_nan, nan_val, r_raw)
 end
-@inline _pushed_root_ref(::Any, ::Any) = _UnknownRefDesc()
-@inline _pushed_root_ref(::_UnitCountingDesc, n::Int) = _UnitCountingDesc{n}()
+
+@inline _lse_add(a::_LogSumAcc, ℓ) = _LogSumAcc(_lse_step(a.m, a.r, ℓ)...)
+
+@inline function _lse_merge(a::_LogSumAcc, b::_LogSumAcc)
+    am, bm, ar, br = promote(a.m, b.m, a.r, b.r)
+    swap = bm > am
+    hi_m = ifelse(swap, bm, am)
+    lo_m = ifelse(swap, am, bm)
+    hi_r = ifelse(swap, br, ar)
+    lo_r = ifelse(swap, ar, br)
+    finite_hi = isfinite(hi_m)
+    safe_hi = ifelse(finite_hi, hi_m, zero(hi_m))
+    safe_lo = ifelse(finite_hi, lo_m, oftype(lo_m, -Inf))
+    e = exp(safe_lo - safe_hi)
+    r_raw = hi_r + muladd(lo_r, e, e)
+    any_nan = isnan(am) | isnan(bm)
+    nan_val = ifelse(isnan(am), am, bm)
+    _LogSumAcc(ifelse(any_nan, nan_val, hi_m), ifelse(any_nan, nan_val, r_raw))
+end
+
+@inline _lse_finish(a::_LogSumAcc) = a.m + log1p(a.r)
+
+@inline _lse_tuple(ℓs::Tuple{Any}) = only(ℓs)
+@inline _lse_tuple(ℓs::Tuple{Any,Any}) = _lse_finish(_lse_add(_lse_singleton(ℓs[1]), ℓs[2]))
+@inline _lse_tuple(ℓs::Tuple{Any,Any,Any}) =
+    _lse_finish(_lse_add(_lse_add(_lse_singleton(ℓs[1]), ℓs[2]), ℓs[3]))
+@inline _lse_tuple(ℓs::Tuple) = _lse_finish(_lse_tuple_tree(ℓs))
+
+@generated function _lse_tuple_tree(ℓs::NTuple{N,Any}) where {N}
+    function build(lo, hi)
+        lo == hi && return :(_lse_singleton(ℓs[$lo]))
+        lo + 1 == hi && return :(_lse_add(_lse_singleton(ℓs[$lo]), ℓs[$hi]))
+        mid = (lo + hi) >> 1
+        :(_lse_merge($(build(lo, mid)), $(build(mid + 1, hi))))
+    end
+    Expr(:block, Expr(:meta, :inline), build(1, N))
+end
+
+@inline _lse_values(ℓs::Number...) = _lse_tuple(ℓs)
+
+@inline function _lse_mapreduce(f::F, cs::AbstractArray, x) where {F}
+    isempty(cs) && return _neg_inf_logd(x)
+    acc = _lse_singleton(f(@inbounds(cs[firstindex(cs)])))
+    for i in Iterators.drop(eachindex(cs), 1)
+        acc = _lse_add(acc, f(@inbounds(cs[i])))
+    end
+    _lse_finish(acc)
+end
+
+# Collection-level reference summaries and evaluation plans:
+@inline _collection_ref_summary(::Type) = _UnknownRef()
+@inline _collection_ref_summary(::Type{Tuple{}}) = _TrivialRef()
+@inline _collection_ref_summary(::Type{C}) where {N,C<:NTuple{N,Any}} =
+    tuple_type_mapreduce(_type_ref_summary, _combine_ref, C)
+@inline _collection_ref_summary(::Type{NamedTuple{names,T}}) where {names,T} =
+    _collection_ref_summary(T)
+@inline _collection_ref_summary(::Type{C}) where {C<:AbstractArray} =
+    _type_ref_summary(eltype(C))
 
 @inline function _ref_descriptor(::Type{<:SuperpositionMeasure{C}}) where {C}
-    s = _collection_ref_summary(_values_type(C))
-    return s isa Union{_MixedAtomicLebesgueSummary,_MixedProductSummary} ? _UnknownRefDesc() : s
+    s = _collection_ref_summary(C)
+    s isa Union{_MixedAtomicLebesgue,_MixedProductStrata} ? _UnknownRef() : s
 end
 
-@inline _values_type(::Type{NamedTuple{names,T}}) where {names,T} = T
-@inline _values_type(::Type{C}) where {C} = C
-
-@inline function _type_ref_summary(::Type{T}) where {T}
-    return T isa Union ? _combine_ref_desc(_type_ref_summary(T.a), _type_ref_summary(T.b)) : _ref_descriptor(T)
+@inline function _root_insupport(μ::SuperpositionMeasure, x)
+    cs = values(μ.components)
+    mapreduce(c -> _root_insupport(c, x), |, cs; init = false)
 end
 
-@inline _combine_ref_desc(::_RefDescriptor, ::_RefDescriptor) = _UnknownRefDesc()
-@inline function _combine_ref_desc(::_UnitLebesgueDesc{K,B1}, ::_UnitLebesgueDesc{K,B2}) where {K,B1,B2}
-    return _UnitLebesgueDesc{K,B1 & B2}()
-end
-@inline _combine_ref_desc(a::_UnitCountingDesc{K}, ::_UnitCountingDesc{K}) where {K} = a
-@inline _combine_ref_desc(a::_UnitSimplexDesc, ::_UnitSimplexDesc) = a
-@inline _combine_ref_desc(a::_UnitManifoldDesc{S,K}, ::_UnitManifoldDesc{S,K}) where {S,K} = a
-@inline function _combine_ref_desc(
-    ::_ProductStratumDesc{D,Names,M1}, ::_ProductStratumDesc{D,Names,M2},
-) where {D,Names,M1,M2}
-    return M1 === M2 ? _ProductStratumDesc{D,Names,M1}() : _MixedProductSummary{D,Names}()
-end
-@inline _combine_ref_desc(::_UnitLebesgueDesc{K}, ::_UnitCountingDesc{K}) where {K} =
-    _MixedAtomicLebesgueSummary{K}()
-@inline _combine_ref_desc(::_UnitCountingDesc{K}, ::_UnitLebesgueDesc{K}) where {K} =
-    _MixedAtomicLebesgueSummary{K}()
-@inline function _combine_ref_desc(
-    s::_MixedAtomicLebesgueSummary{K},
-    ::Union{_UnitLebesgueDesc{K},_UnitCountingDesc{K},_MixedAtomicLebesgueSummary{K}},
-) where {K}
-    return s
-end
-@inline function _combine_ref_desc(
-    ::Union{_UnitLebesgueDesc{K},_UnitCountingDesc{K}},
-    s::_MixedAtomicLebesgueSummary{K},
-) where {K}
-    return s
-end
-@inline function _combine_ref_desc(
-    s::_MixedProductSummary{D,Names},
-    ::Union{_ProductStratumDesc{D,Names},_MixedProductSummary{D,Names}},
-) where {D,Names}
-    return s
-end
-@inline function _combine_ref_desc(
-    ::_ProductStratumDesc{D,Names},
-    s::_MixedProductSummary{D,Names},
-) where {D,Names}
-    return s
-end
+struct _DirectSum end
+struct _StratifiedAtomicLebesgue{K} end
+struct _StratifiedProduct{D,names} end
+struct _GeneralSuperposition end
 
-@inline _collection_ref_summary(::Type) = _UnknownRefDesc()
-@inline _collection_ref_summary(::Type{Tuple{}}) = _UnitCountingDesc{0}()
-@inline function _collection_ref_summary(::Type{C}) where {N,C<:NTuple{N,Any}}
-    return tuple_type_mapreduce(_type_ref_summary, _combine_ref_desc, C)
-end
-@inline _collection_ref_summary(::Type{C}) where {C<:AbstractArray} = _type_ref_summary(eltype(C))
-
-abstract type _SuperpositionPlan end
-struct _DirectSumPlan <: _SuperpositionPlan end
-struct _StratifiedAtomicLebesguePlan{K} <: _SuperpositionPlan end
-struct _StratifiedProductPlan{D} <: _SuperpositionPlan end
-struct _GeneralSuperpositionPlan <: _SuperpositionPlan end
-
-@inline _superposition_plan(::Type{Tuple{}}) = _DirectSumPlan()
-@inline _superposition_plan(::Type{C}) where {C} = _plan_for_summary(_collection_ref_summary(C))
-@inline _plan_for_summary(::_RefDescriptor) = _DirectSumPlan()
-@inline _plan_for_summary(::_UnknownRefDesc) = _GeneralSuperpositionPlan()
-@inline _plan_for_summary(::_MixedAtomicLebesgueSummary{K}) where {K} = _StratifiedAtomicLebesguePlan{K}()
-@inline _plan_for_summary(::_MixedProductSummary{D}) where {D} = _StratifiedProductPlan{D}()
-
+@inline _superpos_plan(::Type{C}) where {C} = _plan_for_summary(_collection_ref_summary(C))
+@inline _plan_for_summary(::Any) = _DirectSum()
+@inline _plan_for_summary(::_UnknownRef) = _GeneralSuperposition()
+@inline _plan_for_summary(::_MixedAtomicLebesgue{K}) where {K} =
+    _StratifiedAtomicLebesgue{K}()
+@inline _plan_for_summary(::_MixedProductStrata{D,names}) where {D,names} =
+    _StratifiedProduct{D,names}()
 
 # The density of a superposition relative to the join of the component
 # roots, in log space: each component contributes its own density, divided
@@ -269,331 +257,471 @@ struct _GeneralSuperpositionPlan <: _SuperpositionPlan end
 # constructing the join:
 @inline function logdensity_def(s::SuperpositionMeasure, x)
     cs = values(s.components)
-    return _superposition_logd(_superposition_plan(typeof(cs)), cs, x)
+    _superpos_logd(_superpos_plan(typeof(cs)), cs, x)
 end
 
 # Each component already checks its own support and returns -Inf outside.
 @inline logdensityof_impl(s::SuperpositionMeasure, x) = logdensity_def(s, x)
 @inline unsafe_logdensityof(s::SuperpositionMeasure, x) = logdensity_def(s, x)
 
-
 # Direct-sum kernels:
-@inline _superposition_logd(::_DirectSumPlan, ::Tuple{}, x) = _neg_inf_logd(x)
-@inline _superposition_logd(::_DirectSumPlan, cs::Tuple{Any}, x) = _component_logd(only(cs), x)
-@inline function _superposition_logd(::_DirectSumPlan, cs::Tuple, x)
-    return _lse_tuple(map(c -> _component_logd(c, x), cs))
-end
-@inline function _superposition_logd(::_DirectSumPlan, cs::AbstractArray, x)
-    return _is_host_array(cs) ? _direct_lse_array(cs, x) : _device_components_direct_lse(cs, x)
-end
+@inline _superpos_logd(::_DirectSum, ::Tuple{}, x) = _neg_inf_logd(x)
+@inline _superpos_logd(::_DirectSum, cs::Tuple{Any}, x) = _component_logd(only(cs), x)
+@inline _superpos_logd(::_DirectSum, cs::Tuple, x) =
+    _lse_tuple(map(c -> _component_logd(c, x), cs))
+@inline _superpos_logd(::_DirectSum, cs::AbstractArray, x) =
+    _is_host_array(cs) ? _direct_lse_array(cs, x) : _device_components_direct_lse(cs, x)
 
-function _direct_lse_array(cs::AbstractArray, x)
-    idxs = eachindex(cs)
-    y = iterate(idxs)
-    y === nothing && return _neg_inf_logd(x)
-    i0, state = y
-    acc = _lse_singleton(_component_logd(@inbounds(cs[i0]), x))
-    while true
-        y = iterate(idxs, state)
-        y === nothing && break
-        i, state = y
-        acc = _lse_add(acc, _component_logd(@inbounds(cs[i]), x))
-    end
-    return _lse_finish(acc)
-end
+_direct_lse_array(cs::AbstractArray, x) = _lse_mapreduce(c -> _component_logd(c, x), cs, x)
 
 function _device_components_direct_lse(cs::AbstractArray, x)
     scores = logdensities(cs, x)
     isempty(scores) && return _neg_inf_logd(x)
     m = maximum(scores)
     m_fin = ifelse(isfinite(m), m, zero(m))
-    return m_fin + log(sum(exp.(scores .- m_fin)))
+    m_fin + log(sum(exp.(scores .- m_fin)))
 end
 
+@inline _selected_logd(keep, c, x) =
+    _select(keep, () -> _component_logd(c, x), () -> _neg_inf_logd(x))
 
-# Stratified atomic + unit-Lebesgue kernels:
-@inline function _atomic_lebesgue_singleton(c::M, x) where {M}
-    return _atomic_lebesgue_singleton(_type_ref_summary(M), c, x)
-end
-@inline function _atomic_lebesgue_singleton(::_UnitCountingDesc, c, x)
-    active = _insupport_mask(insupportof(rootmeasure(c), x))
-    return _stratified_singleton(active, 0x03, _lse_singleton(_component_logd(c, x)))
-end
-@inline function _atomic_lebesgue_singleton(::_UnitLebesgueDesc{K,true}, c, x) where {K}
-    active = _insupport_mask(insupportof(rootmeasure(c), x))
-    return _stratified_singleton(active, 0x01, _lse_singleton(_component_logd(c, x)))
-end
-@inline function _atomic_lebesgue_singleton(::_UnitLebesgueDesc{K,false}, c, x) where {K}
-    active = _insupport_mask(insupportof(rootmeasure(c), x))
-    stratum = ifelse(isempty(x), 0x03, 0x01)
-    return _stratified_singleton(active, stratum, _lse_singleton(_component_logd(c, x)))
+# Stratified atomic and unit-Lebesgue kernels:
+@inline _atomic_lebesgue_stratum(c::M, x) where {M} =
+    _atomic_lebesgue_stratum(_type_ref_summary(M), c, x)
+@inline _atomic_lebesgue_stratum(::_TrivialRef, ::Any, ::Any) = 0x00
+@inline _atomic_lebesgue_stratum(::_UnitCountingRef, c, x) =
+    ifelse(_root_insupport(c, x), 0x03, 0x00)
+@inline _atomic_lebesgue_stratum(::_UnitLebesgueRef{K,true}, c, x) where {K} =
+    ifelse(_root_insupport(c, x), 0x01, 0x00)
+@inline function _atomic_lebesgue_stratum(::_UnitLebesgueRef{K,false}, c, x) where {K}
+    s = _zero_variate_elements(x, Val(K)) ? 0x03 : 0x01
+    ifelse(_root_insupport(c, x), s, 0x00)
 end
 
-@inline function _merge_atomic_lebesgue(acc, c::M, x, ::Val{K}) where {M,K}
-    # At an active scalar atom on the host, strictly dominated continuous
-    # densities cannot change the result and need not be evaluated.
-    if K == 0 && x isa Real && acc.stratum === 0x03 && acc.attained === true &&
-            _type_ref_summary(M) === _UnitLebesgueDesc{0,true}()
-        return acc
+@inline _zero_variate_elements(x::AbstractArray, ::Val{1}) = isempty(x)
+@inline function _zero_variate_elements(x::AbstractArray, ::Val{K}) where {K}
+    if x isa AbstractArray{<:Number}
+        isempty(x)
+    else
+        isempty(x) || all(y -> _zero_variate_elements(y, Val(K - 1)), x)
     end
-    return _stratified_merge(acc, _atomic_lebesgue_singleton(c, x))
 end
 
-@inline function _superposition_logd(::_StratifiedAtomicLebesguePlan{K}, cs::Tuple, x) where {K}
-    acc = _atomic_lebesgue_singleton(first(cs), x)
-    return _stratified_finish(_fold_atomic_lebesgue_tuple(acc, Base.tail(cs), x, Val(K)))
-end
-@inline _fold_atomic_lebesgue_tuple(acc, ::Tuple{}, ::Any, ::Val) = acc
-@inline function _fold_atomic_lebesgue_tuple(acc, cs::Tuple, x, vK::Val)
-    acc_next = _merge_atomic_lebesgue(acc, first(cs), x, vK)
-    return _fold_atomic_lebesgue_tuple(acc_next, Base.tail(cs), x, vK)
+@inline function _superpos_logd(::_StratifiedAtomicLebesgue, cs::Tuple, x)
+    ps = map(c -> _atomic_lebesgue_stratum(c, x), cs)
+    pmax = reduce(max, ps)
+    _select(
+        iszero(pmax),
+        () -> _neg_inf_logd(x),
+        () -> _lse_tuple(map((c, p) -> _selected_logd(p == pmax, c, x), cs, ps)),
+    )
 end
 
-function _superposition_logd(::_StratifiedAtomicLebesguePlan{K}, cs::AbstractArray, x) where {K}
-    idxs = eachindex(cs)
-    y = iterate(idxs)
-    y === nothing && return _neg_inf_logd(x)
-    i0, state = y
-    acc = _atomic_lebesgue_singleton(@inbounds(cs[i0]), x)
-    vK = Val(K)
-    while true
-        y = iterate(idxs, state)
-        y === nothing && break
-        i, state = y
-        acc = _merge_atomic_lebesgue(acc, @inbounds(cs[i]), x, vK)
+function _superpos_logd(::_StratifiedAtomicLebesgue, cs::AbstractArray, x)
+    isempty(cs) && return _neg_inf_logd(x)
+    _is_host_array(cs) || return _device_stratified_atomic_lse(cs, x)
+    pmax = mapreduce(c -> _atomic_lebesgue_stratum(c, x), max, cs)
+    _select(
+        iszero(pmax),
+        () -> _neg_inf_logd(x),
+        () -> _lse_mapreduce(cs, x) do c
+            _selected_logd(_atomic_lebesgue_stratum(c, x) == pmax, c, x)
+        end,
+    )
+end
+
+function _device_stratified_atomic_lse(cs::AbstractArray, x)
+    ps = map(c -> _atomic_lebesgue_stratum(c, x), cs)
+    pmax = reduce(max, ps)
+    scores = map((c, p) -> _selected_logd(p == pmax, c, x), cs, ps)
+    _select(iszero(pmax), () -> _neg_inf_logd(x), () -> _logsumexp_components(scores))
+end
+
+# Stratified product bitmask kernels. `0` is strict bottom (inactive) and
+# active atomic-coordinate mask `m` is encoded as `(m << 1) | 1`, so active
+# volume (`m == 0`, encoded `1`) sits strictly above inactive `0`:
+@inline _bitmask_stratum(mask::UInt64) = (mask << 1) | UInt64(1)
+@inline _join_strata(a, b) = |(promote(a, b)...)
+@inline _strictly_dominated(p, q) = ((p | q) == q) & (p != q)
+
+@inline _product_stratum(c::M, x) where {M} = _product_stratum(_type_ref_summary(M), c, x)
+@inline _product_stratum(::_TrivialRef, ::Any, ::Any) = UInt64(0)
+@inline _product_stratum(::_ProductStratumRef{D,names,M}, c, x) where {D,names,M} =
+    ifelse(_root_insupport(c, x), _bitmask_stratum(M), UInt64(0))
+
+@inline function _product_stratum_variate(
+    ::Val{D},
+    ::Val{nothing},
+    x::AbstractVector{<:Number},
+) where {D}
+    length(x) == D || _throw_size_mismatch()
+    i0 = firstindex(x) - 1
+    ntuple(i -> @inbounds(x[i0 + i]), Val(D))
+end
+@inline _product_stratum_variate(::Val, ::Val, x) = x
+
+@inline function _superpos_logd(
+    ::_StratifiedProduct{D,names},
+    cs::Tuple,
+    x0,
+) where {D,names}
+    x = _product_stratum_variate(Val(D), Val(names), x0)
+    ps = map(c -> _product_stratum(c, x), cs)
+    ptop = reduce(_join_strata, ps)
+    attained = iszero(ptop) | mapreduce(p -> p == ptop, |, ps)
+    _select(
+        attained,
+        () -> _select(
+            iszero(ptop),
+            () -> _neg_inf_logd(x),
+            () -> _lse_tuple(map((c, p) -> _selected_logd(p == ptop, c, x), cs, ps)),
+        ),
+        () -> _unattained_product_tuple(cs, ps, x),
+    )
+end
+
+@inline function _unattained_product_tuple(cs::Tuple, ps::Tuple, x)
+    z = _neg_inf_logd(x)
+    conflict = mapreduce(|, cs, ps) do c, p
+        undom = !iszero(p) & !mapreduce(q -> _strictly_dominated(p, q), |, ps)
+        _select(undom, () -> !isneginf(_component_logd(c, x)), () -> false)
     end
-    return _stratified_finish(acc)
+    ifelse(conflict, oftype(z, NaN), z)
 end
 
-
-# Stratified product bitmask kernels:
-@inline _product_stratum_code(::Type{M}) where {M} = _product_stratum_code(_type_ref_summary(M))
-@inline _product_stratum_code(::_ProductStratumDesc{D,Names,Mask}) where {D,Names,Mask} =
-    _bitmask_stratum(Mask)
-
-@inline function _product_stratum_singleton(c::M, x) where {M}
-    active = _insupport_mask(insupportof(rootmeasure(c), x))
-    return _stratified_singleton(active, _product_stratum_code(M), _lse_singleton(_component_logd(c, x)))
+function _superpos_logd(
+    ::_StratifiedProduct{D,names},
+    cs::AbstractArray,
+    x0,
+) where {D,names}
+    isempty(cs) && return _neg_inf_logd(x0)
+    x = _product_stratum_variate(Val(D), Val(names), x0)
+    _is_host_array(cs) || return _device_stratified_product_lse(cs, x)
+    ptop = mapreduce(c -> _product_stratum(c, x), _join_strata, cs)
+    attained = iszero(ptop) | mapreduce(c -> _product_stratum(c, x) == ptop, |, cs)
+    _select(
+        attained,
+        () -> _select(
+            iszero(ptop),
+            () -> _neg_inf_logd(x),
+            () -> _lse_mapreduce(cs, x) do c
+                _selected_logd(_product_stratum(c, x) == ptop, c, x)
+            end,
+        ),
+        () -> _unattained_product_array(cs, x),
+    )
 end
 
-@inline function _superposition_logd(::_StratifiedProductPlan, cs::Tuple, x)
-    acc = _product_stratum_singleton(first(cs), x)
-    return _stratified_finish(_fold_product_stratum_tuple(acc, Base.tail(cs), x))
-end
-@inline _fold_product_stratum_tuple(acc, ::Tuple{}, ::Any) = acc
-@inline function _fold_product_stratum_tuple(acc, cs::Tuple, x)
-    acc_next = _stratified_merge(acc, _product_stratum_singleton(first(cs), x))
-    return _fold_product_stratum_tuple(acc_next, Base.tail(cs), x)
-end
-
-function _superposition_logd(::_StratifiedProductPlan, cs::AbstractArray, x)
-    idxs = eachindex(cs)
-    y = iterate(idxs)
-    y === nothing && return _neg_inf_logd(x)
-    i0, state = y
-    acc = _product_stratum_singleton(@inbounds(cs[i0]), x)
-    while true
-        y = iterate(idxs, state)
-        y === nothing && break
-        i, state = y
-        acc = _stratified_merge(acc, _product_stratum_singleton(@inbounds(cs[i]), x))
+function _unattained_product_array(cs::AbstractArray, x)
+    z = _neg_inf_logd(x)
+    conflict = mapreduce(|, cs; init = false) do c
+        p = _product_stratum(c, x)
+        undom = !iszero(p) & !mapreduce(
+            d -> _strictly_dominated(p, _product_stratum(d, x)),
+            |,
+            cs;
+            init = false,
+        )
+        _select(undom, () -> !isneginf(_component_logd(c, x)), () -> false)
     end
-    return _stratified_finish(acc)
+    ifelse(conflict, oftype(z, NaN), z)
 end
 
+function _device_stratified_product_lse(cs::AbstractArray, x)
+    ps = map(c -> _product_stratum(c, x), cs)
+    ptop = reduce(_join_strata, ps)
+    attained = iszero(ptop) | mapreduce(p -> p == ptop, |, ps)
+    scores = map((c, p) -> _selected_logd(p == ptop, c, x), cs, ps)
+    _select(
+        attained,
+        () -> _select(
+            iszero(ptop),
+            () -> _neg_inf_logd(x),
+            () -> _logsumexp_components(scores),
+        ),
+        () -> _unattained_product_array(cs, x),
+    )
+end
 
-# General fallback for dynamic/local roots (`Bind`), custom relative
+# General fallback for dynamic or local roots (`Bind`), custom relative
 # densities, and opaque roots whose equality requires runtime value checks:
-function _superposition_logd(::_GeneralSuperpositionPlan, cs, x)
-    roots = map(c -> rootmeasure(localmeasure(c, x)), cs)
-    return _superpos_logd(cs, _measure_join(roots), x)
-end
-
-
-# Batched kernels: when the components are unit-compatible (`_DirectSumPlan`),
-# evaluate each component across the whole batch and accumulate online in
-# O(N) storage rather than slicing variate by variate.
-@inline function batched_logdensityof_impl(s::SuperpositionMeasure, X::AbstractArray{<:Number})
-    k = _stream_ndims(s)
-    cs = values(s.components)
-    if k isa NoMSpaceElementSize && cs isa AbstractArray && !isempty(cs) && _is_host_array(cs)
-        k1 = _stream_ndims(first(cs))
-        if k1 isa StaticInteger && all(c -> _stream_ndims(c) === k1, cs)
-            return _batched_superpos_by_rank(s, cs, X, k1, _runtime_array_plan(cs))
-        end
+function _superpos_logd(::_GeneralSuperposition, cs, x)
+    isempty(cs) && return _neg_inf_logd(x)
+    if cs isa AbstractArray && _is_host_array(cs)
+        plan = @_adignore _runtime_array_plan(cs)
+        plan === _GeneralSuperposition() || return _superpos_logd(plan, cs, x)
     end
-    return _batched_superpos_by_rank(s, cs, X, k, _superposition_plan(typeof(cs)))
+    roots = map(c -> rootmeasure(localmeasure(c, x)), cs)
+    _superpos_join_logd(cs, _measure_join(roots), x)
 end
 
 function _runtime_array_plan(cs::AbstractArray)
-    idxs = eachindex(cs)
-    i0, state = iterate(idxs)
-    d = _type_ref_summary(typeof(@inbounds(cs[i0])))
-    while d !== _UnknownRefDesc()
-        y = iterate(idxs, state)
-        y === nothing && break
-        i, state = y
-        d = _combine_ref_desc(d, _type_ref_summary(typeof(@inbounds(cs[i]))))
+    d = _type_ref_summary(typeof(@inbounds(cs[firstindex(cs)])))
+    for i in Iterators.drop(eachindex(cs), 1)
+        d === _UnknownRef() && break
+        d = _combine_ref(d, _type_ref_summary(typeof(@inbounds(cs[i]))))
     end
-    return _plan_for_summary(d)
+    _plan_for_summary(d)
+end
+
+struct _PlannedPointLogd{P} <: Function
+    plan::P
+end
+@inline (f::_PlannedPointLogd)(s::SuperpositionMeasure, x) =
+    _superpos_logd(f.plan, values(s.components), x)
+
+# Components with a common unit-density reference are evaluated over the
+# whole batch and accumulated in place on the host:
+@inline function batched_logdensityof_impl(
+    s::SuperpositionMeasure,
+    X::AbstractArray{<:Number},
+)
+    k = _stream_ndims(s)
+    cs = values(s.components)
+    if k isa NoMSpaceElementSize && cs isa AbstractArray &&
+            !isempty(cs) && _is_host_array(cs)
+        k1, plan = @_adignore _runtime_rank_and_plan(cs)
+        k1 === static(0) && return _batched_runtime_rank(s, cs, X, static(0), plan)
+        k1 === static(1) && return _batched_runtime_rank(s, cs, X, static(1), plan)
+        k1 isa StaticInteger && return _batched_superpos_by_rank(s, cs, X, k1, plan)
+    end
+    _batched_superpos_by_rank(s, cs, X, k, _superpos_plan(typeof(cs)))
+end
+
+@inline function _batched_runtime_rank(s, cs, X, k::StaticInteger{K}, plan) where {K}
+    plan === _DirectSum() && return _batched_superpos_by_rank(s, cs, X, k, _DirectSum())
+    if plan === _StratifiedAtomicLebesgue{K}()
+        return _batched_superpos_by_rank(s, cs, X, k, _StratifiedAtomicLebesgue{K}())
+    end
+    _batched_superpos_by_rank(s, cs, X, k, plan)
+end
+
+function _runtime_rank_and_plan(cs::AbstractArray)
+    i0 = firstindex(cs)
+    k1 = _stream_ndims(@inbounds(cs[i0]))
+    k1 isa StaticInteger || return nothing, _GeneralSuperposition()
+    d = _type_ref_summary(typeof(@inbounds(cs[i0])))
+    for i in Iterators.drop(eachindex(cs), 1)
+        c = @inbounds cs[i]
+        _stream_ndims(c) === k1 || return nothing, _GeneralSuperposition()
+        d === _UnknownRef() || (d = _combine_ref(d, _type_ref_summary(typeof(c))))
+    end
+    k1, _plan_for_summary(d)
 end
 
 @inline function _batched_superpos_by_rank(s, cs, X, k, plan)
-    if plan === _DirectSumPlan() && k isa StaticInteger && 0 <= Int(k) < ndims(X)
-        return _batched_direct_lse(cs, X, k)
-    elseif k isa StaticInteger && 0 < Int(k) < ndims(X) && !_is_host_array(X) && _all_roots_equal(basemeasure(s))
+    if plan === _DirectSum() && k isa StaticInteger && 0 <= k < ndims(X)
+        return _batched_direct_lse(s, cs, X, k)
+    elseif k isa StaticInteger && 0 < k < ndims(X) && !_is_host_array(X) &&
+            _all_roots_equal(basemeasure(s))
         scores = map(c -> logdensities(c, X), cs)
         if all(a -> a isa AbstractArray && !_is_host_array(a), scores)
             return _functional_batched_lse_scores(scores)
         end
     end
-    return _default_batched_kernel(logdensityof_impl, s, X, k)
+    f = plan === _GeneralSuperposition() ? logdensityof_impl : _PlannedPointLogd(plan)
+    _default_batched_kernel(f, s, X, k)
 end
 
-@inline function _batched_direct_lse(::Tuple{}, X::AbstractArray, ::StaticInteger{K}) where {K}
-    return FillArrays.Fill(_neg_inf_logd(X), ntuple(i -> size(X, K + i), ndims(X) - K))
-end
-@inline function _batched_direct_lse(cs::Tuple{Any}, X::AbstractArray, ::StaticInteger)
-    return _checked_batched_kernel(logdensityof_impl, only(cs), X)
-end
-@inline function _batched_direct_lse(cs::Tuple, X::AbstractArray, ::StaticInteger)
+@inline _is_host_batch(A::AbstractArray) = _is_host_array(A)
+@inline _is_host_batch(bc::Broadcast.Broadcasted) =
+    _is_host_unit(get_compute_unit(bc.f)) && all(_is_host_batch_arg, bc.args)
+@inline _is_host_batch(::Any) = false
+@inline _is_host_batch_arg(A::AbstractArray) = _is_host_array(A)
+@inline _is_host_batch_arg(bc::Broadcast.Broadcasted) = _is_host_batch(bc)
+@inline _is_host_batch_arg(x) = _is_host_unit(get_compute_unit(x))
+
+@inline _batched_direct_lse(
+    ::SuperpositionMeasure,
+    cs::Tuple{Any},
+    X::AbstractArray,
+    ::StaticInteger,
+) = _checked_batched_kernel(logdensityof_impl, only(cs), X)
+@inline function _batched_direct_lse(
+    s::SuperpositionMeasure,
+    cs::Tuple,
+    X::AbstractArray,
+    k::StaticInteger{K},
+) where {K}
     scores = map(c -> _checked_batched_kernel(logdensityof_impl, c, X), cs)
-    return Broadcast.instantiate(Broadcast.broadcasted(_lse_values, scores...))
+    if K > 0 && !_is_host_array(X) && any(_is_host_batch, scores)
+        return _default_batched_kernel(logdensityof_impl, s, X, k)
+    end
+    Broadcast.instantiate(Broadcast.broadcasted(_lse_values, scores...))
 end
 
-function _batched_direct_lse(cs::AbstractArray, X::AbstractArray, k::StaticInteger{K}) where {K}
+function _batched_direct_lse(
+    s::SuperpositionMeasure,
+    cs::AbstractArray,
+    X::AbstractArray,
+    k::StaticInteger{K},
+) where {K}
     if isempty(cs)
-        return FillArrays.Fill(_neg_inf_logd(X), ntuple(i -> size(X, K + i), ndims(X) - K))
+        ax = ntuple(i -> axes(X, K + i), Val(ndims(X) - K))
+        out = similar(X, _logd_numtype(X), ax)
+        fill!(out, _neg_inf_logd(X))
+        out
     elseif !_is_host_array(cs)
         K == 0 && return _device_array_components_batched_lse(cs, X)
-        return _default_batched_kernel(logdensityof_impl, SuperpositionMeasure(cs), X, k)
+        _default_batched_kernel(logdensityof_impl, s, X, k)
     elseif _is_host_array(X)
-        return _host_batched_direct_lse(cs, X)
+        _host_batched_direct_lse(cs, X)
     else
-        return _functional_batched_direct_lse(cs, X)
+        _device_batch_direct_lse(s, cs, X, k)
     end
+end
+
+function _device_batch_direct_lse(
+    s::SuperpositionMeasure,
+    cs::AbstractArray,
+    X::AbstractArray,
+    k::StaticInteger{K},
+) where {K}
+    if K > 0
+        scores = map(
+            c -> _materialize(_checked_batched_kernel(logdensityof_impl, c, X)),
+            cs,
+        )
+        if any(_is_host_batch, scores)
+            return _default_batched_kernel(logdensityof_impl, s, X, k)
+        end
+        return _functional_batched_lse_scores(scores)
+    end
+    _functional_batched_direct_lse(cs, X)
 end
 
 function _device_array_components_batched_lse(cs::AbstractArray, X::AbstractArray)
-    scores = _measures_ld(vec(cs), reshape(X, 1, size(X)...))
+    scores = _materialize(_measures_ld(vec(cs), reshape(X, 1, size(X)...)))
     m = maximum(scores; dims = 1)
     m_fin = ifelse.(isfinite.(m), m, zero.(m))
     res = m_fin .+ log.(sum(exp.(scores .- m_fin); dims = 1))
-    return dropdims(res; dims = 1)
+    dropdims(res; dims = 1)
 end
 
-@inline function _lse_step_r(am, ar, bm)
-    am_p, bm_p, ar_p = promote(am, bm, ar)
-    swap = bm_p > am_p
-    hi_m = ifelse(swap, bm_p, am_p)
-    lo_m = ifelse(swap, am_p, bm_p)
-    finite_hi = isfinite(hi_m)
-    safe_hi = ifelse(finite_hi, hi_m, zero(hi_m))
-    safe_lo = ifelse(finite_hi, lo_m, oftype(lo_m, -Inf))
-    e = exp(safe_lo - safe_hi)
-    return ifelse(swap, muladd(ar_p, e, e), ar_p + e)
-end
+@inline _lse_step_r(am, ar, bm) = last(_lse_step(am, ar, bm))
+@inline _lse_step_m(am, bm) = first(_lse_step(am, zero(am), bm))
 
-@inline function _lse_step_m(am, bm)
-    am_p, bm_p = promote(am, bm)
-    hi_m = ifelse(bm_p > am_p, bm_p, am_p)
-    nan_m = ifelse(isnan(am_p), am_p, bm_p)
-    return ifelse(isnan(am_p) | isnan(bm_p), nan_m, hi_m)
-end
-
-function _functional_batched_direct_lse(cs::AbstractArray, X::AbstractArray)
-    idxs = eachindex(cs)
-    i0, state = iterate(idxs)
-    m = _materialize(_checked_batched_kernel(logdensityof_impl, @inbounds(cs[i0]), X))
-    y = iterate(idxs, state)
-    y === nothing && return m
+function _functional_batched_lse(f::F, items::AbstractArray) where {F}
+    m = f(@inbounds(items[firstindex(items)]))
+    length(items) == 1 && return m
     r = zero(m)
-    while y !== nothing
-        i, state = y
-        ℓ = _materialize(_checked_batched_kernel(logdensityof_impl, @inbounds(cs[i]), X))
-        r = _materialize(Broadcast.broadcasted(_lse_step_r, m, r, ℓ))
-        m = _materialize(Broadcast.broadcasted(_lse_step_m, m, ℓ))
-        y = iterate(idxs, state)
+    for i in Iterators.drop(eachindex(items), 1)
+        ℓ = f(@inbounds(items[i]))
+        r = _materialize(Broadcast.instantiate(Broadcast.broadcasted(_lse_step_r, m, r, ℓ)))
+        m = _materialize(Broadcast.instantiate(Broadcast.broadcasted(_lse_step_m, m, ℓ)))
     end
-    return _materialize(Broadcast.broadcasted((mi, ri) -> mi + log1p(ri), m, r))
+    fin = Broadcast.instantiate(Broadcast.broadcasted((mi, ri) -> mi + log1p(ri), m, r))
+    _materialize(fin)
 end
 
-function _functional_batched_lse_scores(scores::Tuple)
-    return Broadcast.instantiate(Broadcast.broadcasted(_lse_values, scores...))
+_functional_batched_direct_lse(cs::AbstractArray, X::AbstractArray) =
+    _functional_batched_lse(
+        c -> _materialize(_checked_batched_kernel(logdensityof_impl, c, X)),
+        cs,
+    )
+
+_functional_batched_lse_scores(scores::Tuple) =
+    Broadcast.instantiate(Broadcast.broadcasted(_lse_values, scores...))
+_functional_batched_lse_scores(scores::AbstractArray) =
+    _functional_batched_lse(identity, scores)
+
+@inline _dynamic_float_eltype(::Type{T}) where {T} = float(dynamic(T))
+@inline _as_dynamic_float_batch(A::AbstractArray{T}) where {T} =
+    T === _dynamic_float_eltype(T) ? A : broadcast(x -> float(dynamic(x)), A)
+
+@noinline function _materialized_component_batch(c, X)
+    ℓ = _checked_batched_kernel(logdensityof_impl, c, X)
+    y = _as_dynamic_float_batch(_materialize(ℓ))
+    ℓ isa _LazyBroadcast && y isa Array ? y : copy(y)
 end
-function _functional_batched_lse_scores(scores::AbstractArray)
-    idxs = eachindex(scores)
-    i0, state = iterate(idxs)
-    m = scores[i0]
-    y = iterate(idxs, state)
-    y === nothing && return m
-    r = zero(m)
-    while y !== nothing
-        i, state = y
-        ℓ = scores[i]
-        r = _materialize(Broadcast.broadcasted(_lse_step_r, m, r, ℓ))
-        m = _materialize(Broadcast.broadcasted(_lse_step_m, m, ℓ))
-        y = iterate(idxs, state)
-    end
-    return _materialize(Broadcast.broadcasted((mi, ri) -> mi + log1p(ri), m, r))
-end
+@inline _component_batch(::AbstractArray{M}, c, X) where {M} =
+    isconcretetype(M) ?
+        _checked_batched_kernel(logdensityof_impl, c, X) :
+        _materialized_component_batch(c, X)
 
 function _host_batched_direct_lse(cs::AbstractArray, X::AbstractArray)
-    idxs = eachindex(cs)
-    i0, state = iterate(idxs)
-    ℓ1 = _checked_batched_kernel(logdensityof_impl, @inbounds(cs[i0]), X)
-    y = iterate(idxs, state)
+    i0 = firstindex(cs)
+    ℓ1 = _component_batch(cs, @inbounds(cs[i0]), X)
+    _is_host_batch(ℓ1) || return _functional_batched_direct_lse(cs, X)
     m0 = _materialize(ℓ1)
-    y === nothing && return m0
-    m = (ℓ1 isa _LazyBroadcast && m0 isa Array) ? m0 : collect(m0)
-    r = zeros(eltype(m), size(m))
-    while y !== nothing
-        i, state = y
-        ℓ = _checked_batched_kernel(logdensityof_impl, @inbounds(cs[i]), X)
+    _is_host_batch(m0) || return _functional_batched_direct_lse(cs, X)
+    length(cs) == 1 && return _as_dynamic_float_batch(m0)
+    T0 = _dynamic_float_eltype(eltype(m0))
+    m = if isconcretetype(T0) && (ℓ1 isa _LazyBroadcast || !isconcretetype(eltype(cs))) &&
+            m0 isa Array{T0}
+        m0
+    else
+        m_buf = similar(m0, T0)
+        copyto!(m_buf, m0)
+        m_buf
+    end
+    r = if isconcretetype(T0)
+        r_buf = similar(m, T0)
+        fill!(r_buf, zero(T0))
+        r_buf
+    else
+        map(zero, m)
+    end
+    for i in Iterators.drop(eachindex(cs), 1)
+        ℓ = _component_batch(cs, @inbounds(cs[i]), X)
+        _is_host_batch(ℓ) || return _functional_batched_direct_lse(cs, X)
         m, r = _host_lse_accumulate!(m, r, ℓ)
-        y = iterate(idxs, state)
     end
     @inbounds @simd for idx in eachindex(m, r)
         m[idx] = m[idx] + log1p(r[idx])
     end
-    return m
+    m
 end
 
 @inline _bc_eltype(A::AbstractArray) = eltype(A)
 @inline _bc_eltype(bc::Broadcast.Broadcasted) = Broadcast.combine_eltypes(bc.f, bc.args)
 
-function _host_lse_accumulate!(m::Array{T}, r::Array{T}, ℓ) where {T}
+@inline function _host_lse_accumulate!(
+    m::AbstractArray{T},
+    r::AbstractArray{T},
+    ℓ,
+) where {T}
     axes(ℓ) == axes(m) || _throw_batch_shape(size(ℓ), size(m))
-    S = _bc_eltype(ℓ)
-    if isconcretetype(S) && S <: T
+    S = _dynamic_float_eltype(_bc_eltype(ℓ))
+    if isconcretetype(T) && isconcretetype(S) && S <: T
         _host_lse_accumulate_typed!(m, r, ℓ)
         return m, r
     end
     ℓ_mat = _materialize(ℓ)
-    U = promote_type(T, eltype(ℓ_mat))
+    U = _dynamic_float_eltype(promote_type(T, eltype(ℓ_mat)))
     if U === T
         _host_lse_accumulate_typed!(m, r, ℓ_mat)
         return m, r
     end
-    m_w, r_w = convert(Array{U}, m), convert(Array{U}, r)
+    m_w, r_w = similar(m, U), similar(r, U)
+    copyto!(m_w, m)
+    copyto!(r_w, r)
     _host_lse_accumulate_typed!(m_w, r_w, ℓ_mat)
-    return m_w, r_w
+    m_w, r_w
 end
 
-function _host_lse_accumulate_typed!(m::Array{T}, r::Array{T}, ℓ::AbstractArray) where {T}
+@inline function _host_lse_accumulate_typed!(
+    m::AbstractArray{T},
+    r::AbstractArray{T},
+    ℓ::AbstractArray,
+) where {T}
     @inbounds for (jm, jl) in zip(eachindex(m, r), eachindex(ℓ))
-        acc = _lse_add(_LogSumAcc(m[jm], r[jm]), T(ℓ[jl]))
-        m[jm] = acc.m
-        r[jm] = acc.r
+        acc = _lse_add(_LogSumAcc(m[jm], r[jm]), dynamic(ℓ[jl]))
+        m[jm] = convert(T, acc.m)
+        r[jm] = convert(T, acc.r)
     end
     return nothing
 end
 
-function _host_lse_accumulate_typed!(m::Array{T}, r::Array{T}, ℓ::Broadcast.Broadcasted) where {T}
-    @inbounds for I in CartesianIndices(m)
-        acc = _lse_add(_LogSumAcc(m[I], r[I]), T(ℓ[I]))
-        m[I] = acc.m
-        r[I] = acc.r
+@inline function _host_lse_accumulate_typed!(
+    m::AbstractArray{T},
+    r::AbstractArray{T},
+    ℓ::Broadcast.Broadcasted,
+) where {T}
+    @inbounds for I in CartesianIndices(axes(m))
+        acc = _lse_add(_LogSumAcc(m[I], r[I]), dynamic(ℓ[I]))
+        m[I] = convert(T, acc.m)
+        r[I] = convert(T, acc.r)
     end
     return nothing
 end
@@ -602,9 +730,9 @@ end
 @inline _all_roots_equal(J::MeasureJoin) =
     J.equal_roots || all(Base.Fix1(_equal_roots, first(J.roots)), J.roots)
 
-_superpos_logd(cs, ::Any, x) = _superposition_logd(_DirectSumPlan(), cs, x)
-function _superpos_logd(cs, J::MeasureJoin, x)
-    J.equal_roots && return _superpos_logd(cs, J.roots[begin], x)
+_superpos_join_logd(cs, ::Any, x) = _superpos_logd(_DirectSum(), cs, x)
+function _superpos_join_logd(cs, J::MeasureJoin, x)
+    _all_roots_equal(J) && return _superpos_join_logd(cs, J.roots[begin], x)
     _logsumexp_components(map(cs, J.roots) do cᵢ, rᵢ
         _rel_to_join(_component_logd(cᵢ, x), _log_djoin(J, rᵢ, x))
     end)
@@ -614,29 +742,23 @@ end
 
 # Components without mass at `x` contribute nothing, also where the join
 # has no density relative to their root:
-@inline _rel_to_join(ℓ, log_dJ) = ifelse(isneginf(ℓ) | isposinf(log_dJ), oftype(ℓ, -Inf), ℓ - log_dJ)
+@inline _rel_to_join(ℓ, log_dJ) =
+    ifelse(isneginf(ℓ) | isposinf(log_dJ), oftype(ℓ, -Inf), ℓ - log_dJ)
 
-@inline _rel_component_logd(μ, β, x) = _masked_logd(logdensity_rel(μ, β, x), _relative_support(μ, x))
+@inline _rel_component_logd(μ, β, x) =
+    _masked_logd(logdensity_rel(μ, β, x), _relative_support(μ, x))
 
-function _superpos_logdensity_rel(s::SuperpositionMeasure, β, x)
-    cs = values(s.components)
-    return _superpos_rel_reduce(cs, β, x)
-end
+_superpos_logdensity_rel(s::SuperpositionMeasure, β, x) =
+    _superpos_rel_reduce(values(s.components), β, x)
 @inline _superpos_rel_reduce(::Tuple{}, β, x) = _neg_inf_logd(x)
-@inline _superpos_rel_reduce(cs::Tuple, β, x) = _lse_tuple(map(μ -> _rel_component_logd(μ, β, x), cs))
+@inline _superpos_rel_reduce(cs::Tuple, β, x) =
+    _lse_tuple(map(μ -> _rel_component_logd(μ, β, x), cs))
 function _superpos_rel_reduce(cs::AbstractArray, β, x)
-    idxs = eachindex(cs)
-    y = iterate(idxs)
-    y === nothing && return _neg_inf_logd(x)
-    i0, state = y
-    acc = _lse_singleton(_rel_component_logd(@inbounds(cs[i0]), β, x))
-    while true
-        y = iterate(idxs, state)
-        y === nothing && break
-        i, state = y
-        acc = _lse_add(acc, _rel_component_logd(@inbounds(cs[i]), β, x))
+    isempty(cs) && return _neg_inf_logd(x)
+    if !_is_host_array(cs)
+        return _logsumexp_components(map(μ -> _rel_component_logd(μ, β, x), cs))
     end
-    return _lse_finish(acc)
+    _lse_mapreduce(μ -> _rel_component_logd(μ, β, x), cs, x)
 end
 
 @inline logdensity_rel_def(s::SuperpositionMeasure, β, x) = _superpos_logdensity_rel(s, β, x)
@@ -871,12 +993,16 @@ function _sampling_pair(cs, ::A, ::B) where {A,B}
     return all(c -> c isa T, cs) ? Vector{T}(cs) : cs
 end
 
-@inline function insupportof(d::SuperpositionMeasure, x)
-    mapreduce(c -> _insupport_mask(insupportof(c, x)), |, values(d.components))
-end
+@inline insupportof(d::SuperpositionMeasure, x) =
+    mapreduce(
+        c -> _insupport_mask(insupportof(c, x)),
+        |,
+        values(d.components);
+        init = false,
+    )
 
-@inline _relative_support(d::SuperpositionMeasure, x) = mapreduce(c -> _relative_support(c, x), |, values(d.components))
-
+@inline _relative_support(d::SuperpositionMeasure, x) =
+    mapreduce(c -> _relative_support(c, x), |, values(d.components); init = false)
 
 @inline mspace_flatsize(μ::SuperpositionMeasure) = mspace_flatsize(typeof(μ))
 @inline mspace_flatsize(J::MeasureJoin) = mspace_flatsize(typeof(J))
@@ -888,20 +1014,55 @@ testvalue(::Type{T}, J::MeasureJoin) where {T} = testvalue(T, J.roots[begin])
 # constant:
 const _MeasureCollection{C} = Union{SuperpositionMeasure{C},MeasureJoin{C}}
 
-@inline mspace_ndims(::Type{<:_MeasureCollection{C}}) where {C<:AbstractArray} = mspace_ndims(eltype(C))
-@inline function mspace_ndims(::Type{MU}) where {C<:Tuple,MU<:_MeasureCollection{C}}
+@inline mspace_ndims(::Type{MU}) where {C<:AbstractArray,MU<:_MeasureCollection{C}} =
+    eltype(C) === Union{} ? NoMSpaceElementSize{MU}() : mspace_ndims(eltype(C))
+@inline mspace_ndims(::Type{MU}) where {MU<:_MeasureCollection{Tuple{}}} =
+    NoMSpaceElementSize{MU}()
+@inline mspace_ndims(::Type{MU}) where {C<:Tuple,MU<:_MeasureCollection{C}} =
     tuple_type_mapreduce(mspace_ndims, _CommonNDims{MU}(), C)
-end
-@inline stream_ndims(::Type{<:_MeasureCollection{C}}) where {C<:AbstractArray} = stream_ndims(eltype(C))
-@inline function stream_ndims(::Type{MU}) where {C<:Tuple,MU<:_MeasureCollection{C}}
+@inline mspace_ndims(
+    ::Type{MU},
+) where {names,T<:Tuple,MU<:_MeasureCollection{NamedTuple{names,T}}} =
+    tuple_type_mapreduce(mspace_ndims, _CommonNDims{MU}(), T)
+@inline mspace_ndims(
+    ::Type{MU},
+) where {names,MU<:_MeasureCollection{NamedTuple{names,Tuple{}}}} =
+    NoMSpaceElementSize{MU}()
+
+@inline stream_ndims(::Type{MU}) where {C<:AbstractArray,MU<:_MeasureCollection{C}} =
+    eltype(C) === Union{} ? NoMSpaceElementSize{MU}() : stream_ndims(eltype(C))
+@inline stream_ndims(::Type{MU}) where {MU<:_MeasureCollection{Tuple{}}} =
+    NoMSpaceElementSize{MU}()
+@inline stream_ndims(::Type{MU}) where {C<:Tuple,MU<:_MeasureCollection{C}} =
     tuple_type_mapreduce(stream_ndims, _CommonNDims{MU}(), C)
-end
+@inline stream_ndims(
+    ::Type{MU},
+) where {names,T<:Tuple,MU<:_MeasureCollection{NamedTuple{names,T}}} =
+    tuple_type_mapreduce(stream_ndims, _CommonNDims{MU}(), T)
+@inline stream_ndims(
+    ::Type{MU},
+) where {names,MU<:_MeasureCollection{NamedTuple{names,Tuple{}}}} =
+    NoMSpaceElementSize{MU}()
+
 struct _CommonNDims{MU} <: Function end
-@inline (::_CommonNDims{MU})(a::Integer, b::Integer) where {MU} = a == b ? a : NoMSpaceElementSize{MU}()
+@inline (::_CommonNDims{MU})(a::Integer, b::Integer) where {MU} =
+    a == b ? a : NoMSpaceElementSize{MU}()
 @inline (::_CommonNDims{MU})(::Any, ::Any) where {MU} = NoMSpaceElementSize{MU}()
 
-@inline mspace_flatsize(::Type{MU}) where {C<:AbstractArray,MU<:_MeasureCollection{C}} = _scalar_or_unknown(MU, mspace_flatsize(eltype(C)))
-@inline function mspace_flatsize(::Type{MU}) where {C<:Tuple,MU<:_MeasureCollection{C}}
+@inline mspace_flatsize(::Type{MU}) where {C<:AbstractArray,MU<:_MeasureCollection{C}} =
+    eltype(C) === Union{} ?
+        NoMSpaceElementSize{MU}() :
+        _scalar_or_unknown(MU, mspace_flatsize(eltype(C)))
+@inline mspace_flatsize(::Type{MU}) where {MU<:_MeasureCollection{Tuple{}}} =
+    NoMSpaceElementSize{MU}()
+@inline mspace_flatsize(::Type{MU}) where {C<:Tuple,MU<:_MeasureCollection{C}} =
     _scalar_or_unknown(MU, tuple_type_mapreduce(mspace_flatsize, _common_flatsize, C))
-end
+@inline mspace_flatsize(
+    ::Type{MU},
+) where {names,T<:Tuple,MU<:_MeasureCollection{NamedTuple{names,T}}} =
+    _scalar_or_unknown(MU, tuple_type_mapreduce(mspace_flatsize, _common_flatsize, T))
+@inline mspace_flatsize(
+    ::Type{MU},
+) where {names,MU<:_MeasureCollection{NamedTuple{names,Tuple{}}}} =
+    NoMSpaceElementSize{MU}()
 @inline _common_flatsize(a, b) = a === b ? a : NoMSpaceElementSize{typeof((a, b))}()
