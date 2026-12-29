@@ -267,13 +267,30 @@ _lebesgue_logd(μ::ProductMeasure, x) = sum(map(_lebesgue_logd, marginals(μ), x
 
 # Tuple products of scalar unit Lebesgue and counting measures carry the
 # bitmask of their atomic coordinates:
+@inline _ref_descriptor(::Type{ProductMeasure{Union{}}}) = _UnknownRef()
 @inline _ref_descriptor(::Type{<:ProductMeasure{T}}) where {T<:Tuple} =
     _tuple_product_ref(T, Val(nothing))
 @inline _ref_descriptor(
     ::Type{<:ProductMeasure{NamedTuple{names,T}}},
 ) where {names,T<:Tuple} = _tuple_product_ref(T, Val(names))
-@inline _ref_descriptor(::Type{<:ProductMeasure{A}}) where {M,P,A<:AbstractArray{M,P}} =
-    _array_product_ref(_type_ref_summary(M), Val(P))
+@inline _ref_descriptor(::Type{<:ProductMeasure{A}}) where {A<:AbstractArray} =
+    _array_product_type_ref(A)
+@generated function _array_product_type_ref(::Type{A}) where {A<:AbstractArray}
+    (A === Union{} || A isa Union) && return :(_UnknownRef())
+    S = A
+    while S !== Any
+        u = Base.unwrap_unionall(S)
+        if u isa DataType && u.name === Base.unwrap_unionall(AbstractArray).name
+            M, P = u.parameters[1], u.parameters[2]
+            if !Base.has_free_typevars(M) && P isa Int
+                return :(_array_product_ref(_type_ref_summary($M), Val($P)))
+            end
+            return :(_UnknownRef())
+        end
+        S = supertype(S)
+    end
+    return :(_UnknownRef())
+end
 @inline _array_product_ref(::Any, ::Val) = _UnknownRef()
 @inline _array_product_ref(::_UnitLebesgueRef{K,true}, ::Val{P}) where {K,P} =
     _UnitLebesgueRef{K + P,false}()

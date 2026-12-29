@@ -1159,6 +1159,16 @@ end
         logsumexp((log(0.5) + logdensityof(p_arr_leb, [0.2, -0.3]), log(0.5) + logdensityof(StdNormal()^2, [0.2, -0.3])))
     p_arr_cnt = productmeasure([Dirac(0), Counting(1:3)])
     @test logdensityof(0.5 * p_arr_cnt + 0.5 * Dirac([0, 2]), [0, 2]) == 0.0
+    p_arr_u_cnt = productmeasure(Union{Dirac{Int},Counting{UnitRange{Int}}}[Dirac(0), Counting(1:3)])
+    @test logdensityof(0.5 * p_arr_u_cnt + 0.5 * Dirac([0, 2]), [0, 2]) == 0.0
+    @test MeasureBase._ref_descriptor(Dirac{Union{}}) === MeasureBase._UnknownRef()
+    @test MeasureBase._ref_descriptor(Dirac{AbstractArray{Float64}}) === MeasureBase._UnknownRef()
+    @test MeasureBase._ref_descriptor(MeasureBase.ProductMeasure{Union{}}) ===
+        MeasureBase._UnknownRef()
+    @test MeasureBase._ref_descriptor(MeasureBase.ProductMeasure{AbstractArray{StdNormal}}) ===
+        MeasureBase._UnknownRef()
+    @test MeasureBase._ref_descriptor(MeasureBase.PowerMeasure{StdNormal,Union{}}) ===
+        MeasureBase._UnknownRef()
     m_td0 = asmeasure(_TiltedDist(0.0))
     @test logdensityof(
         productmeasure((StdNormal(), m_td0)) +

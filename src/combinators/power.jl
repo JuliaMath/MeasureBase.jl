@@ -128,8 +128,12 @@ end
     pwr_size(μ) == pwr_size(ν) && _equal_roots(pwr_base(μ), pwr_base(ν))
 end
 
-@inline _ref_descriptor(::Type{<:PowerMeasure{M,A}}) where {M,P,A<:NTuple{P,Any}} =
-    _pwr_ref_desc(_type_ref_summary(M), A)
+@inline _ref_descriptor(::Type{<:PowerMeasure{M,A}}) where {M,A<:Tuple} =
+    _pwr_type_ref(M, A)
+@generated function _pwr_type_ref(::Type{M}, ::Type{A}) where {M,A<:Tuple}
+    (A isa DataType && !any(Base.isvarargtype, A.parameters)) || return :(_UnknownRef())
+    :(_pwr_ref_desc(_type_ref_summary($M), $A))
+end
 @inline _pwr_ref_desc(::Any, ::Type) = _UnknownRef()
 @inline _pwr_ref_desc(::_UnitCountingRef{K}, ::Type{A}) where {K,A} =
     _UnitCountingRef{K + fieldcount(A)}()
