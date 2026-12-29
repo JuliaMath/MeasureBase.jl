@@ -52,11 +52,8 @@ logdensity_def(::MeasureJoin, x) = zero(_logd_numtype(x))
 
 @inline _point_bcast_arg(x::Number) = x
 @inline _point_bcast_arg(x) = Ref(x)
-@inline _map_components(g::G, cs::Tuple, x) where {G} = map(c -> g(c, x), cs)
 @inline _map_components(g::G, cs::AbstractArray, x) where {G} =
-    _is_host_array(cs) ?
-        map(c -> g(c, x), cs) :
-        _materialize(_marginal_broadcast(g, cs, _point_bcast_arg(x)))
+    _materialize(_marginal_broadcast(g, cs, _point_bcast_arg(x)))
 
 @inline _any_component(g::G, cs, x) where {G} =
     mapreduce(c -> g(c, x), |, cs; init = false)

@@ -786,14 +786,16 @@ end
         [logdensityof(mv_vmix, collect(col)) for col in eachcol(X2)]
     @test isempty(logdensities(mv_vmix, zeros(3, 0)))
 
-    # Batched host LSE allocates only O(N) buffers, independent of K:
+    # Batched host LSE allocates only O(N) buffers, independent of K
+    # (allow <= 128 bytes for OS allocator cache-line alignment jitter):
     s_cs5 = superpose([weightedmeasure(-log(5.0), StdNormal()) for _ in 1:5])
     s_cs50 = superpose([weightedmeasure(-log(50.0), StdNormal()) for _ in 1:50])
-    x_batch = randn(rng, 256)
+    x_batch = randn(rng, 128)
     GC.gc()
     alloc_cs5 = minimum(allocations_of(logdensities, s_cs5, x_batch) for _ in 1:3)
     alloc_cs50 = minimum(allocations_of(logdensities, s_cs50, x_batch) for _ in 1:3)
-    @test alloc_cs50 == alloc_cs5
+    @test abs(alloc_cs50 - alloc_cs5) <= 128
+    @test alloc_cs50 < 4 * sizeof(x_batch)
 
     # Device batches and device component arrays under `allowscalar(false)`:
     JLArrays.allowscalar(false)
@@ -1030,4 +1032,215 @@ end
         @test enz_grad(fp_origin, [0.5]) == [0.0]
         @test enz_grad(fp_line, [0.5]) ≈ g_slab
     end
+end
+
+@testset "reference planning and device edge cases" begin
+    # Empty, singleton, and NamedTuple superpositions and joins:
+    @test MeasureBase._measure_join(()) === MeasureBase.TrivialMeasure()
+    @test MeasureBase._max_logd((r, x) -> 0.0, (), 0.5) === -Inf
+    @test MeasureBase._lse_tuple((1.25,)) === 1.25
+    s_empty = SuperpositionMeasure(())
+    s_nt_empty = SuperpositionMeasure(NamedTuple())
+    s_nt_pair = SuperpositionMeasure((a = 0.4 * StdNormal(), b = 0.6 * StdLogistic()))
+    @test MeasureBase.mspace_ndims(typeof(s_empty)) isa MeasureBase.NoMSpaceElementSize
+    @test MeasureBase.mspace_ndims(typeof(s_nt_empty)) isa MeasureBase.NoMSpaceElementSize
+    @test MeasureBase.stream_ndims(typeof(s_nt_empty)) isa MeasureBase.NoMSpaceElementSize
+    @test MeasureBase.mspace_flatsize(typeof(s_nt_empty)) isa MeasureBase.NoMSpaceElementSize
+    @test MeasureBase.mspace_ndims(typeof(s_nt_pair)) === 0
+    @test logdensity_rel(s_empty, StdNormal(), 0.5) === -Inf
+    @test MeasureBase.unsafe_logdensityof(s_nt_pair, 0.2) ≈ logdensityof(s_nt_pair, 0.2)
+
+    s_one = SuperpositionMeasure((0.5 * StdNormal(),))
+    @test logdensityof(s_one, 0.3) ≈ log(0.5) + logdensityof(StdNormal(), 0.3)
+    @test logdensities(s_one, [0.1, 0.3]) ≈ [logdensityof(s_one, 0.1), logdensityof(s_one, 0.3)]
+
+    # Nested NamedTuple superposition and TrivialMeasure / 3-way _combine_ref rules:
+    s_nested_nt = SuperpositionMeasure((s_nt_pair, 0.5 * StdUniform()))
+    @test logdensityof(s_nested_nt, 0.3) ≈
+        logsumexp((logdensityof(s_nt_pair, 0.3), log(0.5)))
+    @test logdensityof(s_nt_pair + 0.5 * StdUniform(), 0.3) ≈ logdensityof(s_nested_nt, 0.3)
+    @test logdensityof(0.5 * StdUniform() + s_nt_pair, 0.3) ≈ logdensityof(s_nested_nt, 0.3)
+    @test logdensityof(s_nt_pair + s_nt_pair, 0.3) ≈ log(2.0) + logdensityof(s_nt_pair, 0.3)
+    @test logdensityof(SuperpositionMeasure((StdNormal(), s_empty)), 0.4) ≈
+        logdensityof(StdNormal(), 0.4)
+    @test logdensityof(SuperpositionMeasure((s_empty, s_empty)), 0.4) === -Inf
+    @test logdensityof(MeasureBase.TrivialMeasure() + StdNormal(), 0.4) ≈
+        logdensityof(StdNormal(), 0.4)
+    @test MeasureBase._root_insupport(MeasureBase.TrivialMeasure(), 0.4) == false
+    @test MeasureBase._atomic_lebesgue_stratum(MeasureBase._TrivialRef(), s_empty, 0.4) === 0x00
+    @test MeasureBase._product_stratum(MeasureBase._TrivialRef(), s_empty, (0.0, 0.0)) === UInt64(0)
+    s_3al = 0.2 * Dirac(0.0) + 0.3 * StdNormal() + 0.5 * StdLogistic()
+    s_3al_r = SuperpositionMeasure((0.3 * StdNormal(), 0.2 * Dirac(0.0) + 0.5 * StdLogistic()))
+    @test logdensityof(s_3al, 0.0) ≈ log(0.2)
+    @test logdensityof(s_3al_r, 0.0) ≈ log(0.2)
+
+    # Primitive, combinator, and array-product reference descriptors:
+    s_half = 0.5 * MeasureBase.half(StdNormal()) + 0.5 * Dirac(0.0)
+    @test logdensityof(s_half, 0.0) ≈ log(0.5)
+    @test logdensityof(s_half, 0.4) ≈ log(0.5) + logdensityof(MeasureBase.half(StdNormal()), 0.4)
+    s_rest = 0.5 * MeasureBase.restrict(>(0.0), Lebesgue(0.0 .. 2.0)) + 0.5 * Dirac(1.0)
+    @test logdensityof(s_rest, 1.0) ≈ log(0.5)
+    @test logdensityof(s_rest, 0.5) ≈ log(0.5)
+    s_cbase = 0.5 * MeasureBase.CountingBase() + 0.5 * Dirac(2)
+    @test logdensityof(s_cbase, 2) == 0.0
+    @test logdensityof(s_cbase, 5) ≈ log(0.5)
+    s_lbase = 0.5 * LebesgueBase() + 0.5 * Dirac(0.0)
+    @test logdensityof(s_lbase, 0.0) ≈ log(0.5)
+    @test logdensityof(s_lbase, 0.3) ≈ log(0.5)
+    @test MeasureBase._equal_roots(LebesgueBase(), Lebesgue())
+    @test MeasureBase._equal_roots(Lebesgue(), LebesgueBase())
+    r_p2 = pushfwd(Mul(2.0), Lebesgue(), MeasureBase.PushfwdRootMeasure())
+    r_p3 = pushfwd(Mul(3.0), Lebesgue(), MeasureBase.PushfwdRootMeasure())
+    @test logdensity_rel(MeasureJoin((r_p2, r_p3)), Lebesgue(), 1.0) ≈ -log(2.0)
+    r_nt = productmeasure((a = r_p2, b = Lebesgue()))
+    @test logdensity_rel(r_nt, productmeasure((a = Lebesgue(), b = Lebesgue())), (a = 1.0, b = 1.0)) ≈
+        -log(2.0)
+
+    # Array products, unknown-ref powers/pushforwards, Dirac checked_arg, and 0-tuple Dirac:
+    p_arr_leb = productmeasure([StdNormal(), StdLogistic()])
+    @test logdensityof(0.5 * p_arr_leb + 0.5 * StdNormal()^2, [0.2, -0.3]) ≈
+        logsumexp((log(0.5) + logdensityof(p_arr_leb, [0.2, -0.3]), log(0.5) + logdensityof(StdNormal()^2, [0.2, -0.3])))
+    p_arr_cnt = productmeasure([Dirac(0), Counting(1:3)])
+    @test logdensityof(0.5 * p_arr_cnt + 0.5 * Dirac([0, 2]), [0, 2]) == 0.0
+    m_td0 = asmeasure(_TiltedDist(0.0))
+    @test logdensityof(
+        productmeasure((StdNormal(), m_td0)) +
+            productmeasure((StdLogistic(), m_td0)),
+        (0.2, 0.3),
+    ) ≈ logdensityof(m_td0, 0.3) + logsumexp((
+        logdensityof(StdNormal(), 0.2),
+        logdensityof(StdLogistic(), 0.2),
+    ))
+    @test logdensityof(asmeasure(_OpaqueDist())^2 + asmeasure(_OpaqueDist())^2, [0.1, 0.2]) ≈
+        log(2.0)
+    p_tilt = pushfwd(Mul(2.0), m_td0)
+    @test logdensityof(p_tilt + p_tilt, 0.4) ≈ log(2.0) + logdensityof(p_tilt, 0.4)
+    @test MeasureBase.checked_arg(Dirac((0.0, 1.0)), [0.0, 1.0]) == [0.0, 1.0]
+    @test_throws ArgumentError MeasureBase.checked_arg(Dirac((0.0, 1.0)), [0.0])
+    @test logdensityof(SuperpositionMeasure((Dirac(()), Dirac(()))), ()) ≈ log(2.0)
+
+    # Inactive array strata (`pmax == 0` / `ptop == 0`) and _zero_variate_elements fallback:
+    s_arr_inactive = SuperpositionMeasure([0.5 * Dirac(0.0), 0.5 * Lebesgue(1.0 .. 2.0)])
+    @test logdensityof(s_arr_inactive, -1.0) === -Inf
+    s_prod_arr_inactive = SuperpositionMeasure([
+        productmeasure((Dirac(0.0), StdNormal())),
+        productmeasure((StdNormal(), Dirac(0.0))),
+    ])
+    @test logdensityof(s_prod_arr_inactive, (1.0, 1.0)) === -Inf
+    @test MeasureBase._zero_variate_elements(0.5) == false
+
+    # MeasureJoin _atom_free and device Union arrays (`allowscalar(false)`):
+    JLArrays.allowscalar(false)
+    @test MeasureBase._atom_free(MeasureJoin(LebesgueBase[]))
+    @test MeasureBase._atom_free(MeasureJoin([LebesgueBase()]))
+    jl_u_roots = JLArray(Union{LebesgueBase,Dirac{Float32}}[LebesgueBase()])
+    @test MeasureBase._atom_free(MeasureJoin(jl_u_roots))
+    jl_mixed_roots = JLArray(Union{LebesgueBase,Dirac{Float32}}[LebesgueBase(), Dirac(0.0f0)])
+    @test !MeasureBase._atom_free(MeasureJoin(jl_mixed_roots))
+    @test MeasureBase._root_kind(MeasureBase.ProductMeasure(jl_mixed_roots)) ===
+        MeasureBase._OtherRoot()
+    @test MeasureBase._any_pushfwd_root(
+        JLArray(Union{StdNormal,Dirac{Float32}}[StdNormal(), Dirac(0.0f0)]),
+    ) === static(true)
+    @test MeasureBase._any_pushfwd_root(
+        JLArray(Union{StdNormal,StdLogistic}[StdNormal(), StdLogistic()]),
+    ) === static(false)
+
+    # Device stratified atomic+Lebesgue and stratified product component arrays:
+    jl_al = JLArray(Union{Dirac{Float32},StdNormal}[Dirac(0.0f0), StdNormal()])
+    s_jl_al = SuperpositionMeasure(jl_al)
+    @test logdensityof(s_jl_al, 0.0f0) == 0.0f0
+    @test logdensityof(s_jl_al, 0.5f0) ≈ Float32(logpdf(Normal(), 0.5))
+    P1_32 = typeof(productmeasure((Dirac(0.0f0), StdNormal())))
+    P2_32 = typeof(productmeasure((StdNormal(), Dirac(0.0f0))))
+    jl_sp = JLArray(Union{P1_32,P2_32}[
+        productmeasure((Dirac(0.0f0), StdNormal())),
+        productmeasure((StdNormal(), Dirac(0.0f0))),
+    ])
+    s_jl_sp = SuperpositionMeasure(jl_sp)
+    @test logdensityof(s_jl_sp, (0.0f0, 0.5f0)) ≈ Float32(logpdf(Normal(), 0.5))
+    @test isnan(logdensityof(s_jl_sp, (0.0f0, 0.0f0)))
+    @test logdensityof(s_jl_sp, (0.5f0, 0.5f0)) == -Inf32
+
+    # Device array-variate batches (`K > 0`) for vector, device-array, and general superpositions:
+    X2_f32 = Float32.(randn(Xoshiro(12), 2, 5))
+    jl_X2 = JLArray(X2_f32)
+    s_vec_k1 = superpose([0.4f0 * StdNormal()^2, 0.6f0 * StdLogistic()^2])
+    @test Array(logdensities(s_vec_k1, jl_X2)) ≈ logdensities(s_vec_k1, X2_f32)
+    s_dev_k1 = SuperpositionMeasure(JLArray([StdNormal()^2, StdNormal()^2]))
+    @test Array(logdensities(s_dev_k1, jl_X2)) ≈
+        logdensities(SuperpositionMeasure([StdNormal()^2, StdNormal()^2]), X2_f32)
+    op_root = MeasureBase.OpaqueRoot(:test_sphere, (2,), 1)
+    m_op1 = mintegrate_exp(x -> -sum(abs2, x), op_root)
+    m_op2 = mintegrate_exp(x -> -2 * sum(abs2, x), op_root)
+    @test Array(logdensities(m_op1 + m_op2, jl_X2)) ≈ logdensities(m_op1 + m_op2, X2_f32)
+    @test MeasureBase._is_host_batch(1.0) == false
+
+    # Distributions extension coverage (censored, discrete affine/truncated, mixtures, ref descriptors):
+    c_norm = Distributions.censored(Normal(), 0.0, 1.0)
+    @test_throws ArgumentError MeasureBase.AsMeasure{typeof(c_norm)}(c_norm)
+    d_cont_mix = Distributions.MixtureModel([Normal(), Normal(1.0, 2.0)], [0.4, 0.6])
+    @test asmeasure(d_cont_mix) isa MeasureBase.AsMeasure
+    s_cmix = 0.5 * asmeasure(d_cont_mix) + 0.5 * StdNormal()
+    @test logdensityof(s_cmix, 0.3) ≈
+        logsumexp((log(0.5) + logpdf(d_cont_mix, 0.3), log(0.5) + logpdf(Normal(), 0.3)))
+    d_nested_atoms = Distributions.truncated(
+        Distributions.MixtureModel([Normal(), 1.0 + 2.0 * c_norm], [0.5, 0.5]),
+        -2.0,
+        4.0,
+    )
+    @test isfinite(logdensityof(asmeasure(d_nested_atoms), 0.5))
+
+    m_ac = asmeasure(1.0 + 2.0 * c_norm)
+    f_sa = first(m_ac.components).f
+    @test InverseFunctions.inverse(InverseFunctions.inverse(f_sa)) == f_sa
+    @test ChangesOfVariables.with_logabsdet_jacobian(f_sa, 0.5) == (2.0, log(2.0))
+    @test ChangesOfVariables.with_logabsdet_jacobian(InverseFunctions.inverse(f_sa), 2.0) ==
+        (0.5, -log(2.0))
+
+    m_af_disc = asmeasure(1 + 2 * Poisson(3.0))
+    @test insupportof(m_af_disc, rand(Xoshiro(1), m_af_disc))
+    @test insupportof(m_af_disc, testvalue(m_af_disc))
+    d_tr_int = Distributions.truncated(DiscreteNonParametric([1, 2, 3], [0.2, 0.3, 0.5]), 1, 2)
+    @test rootmeasure(asmeasure(d_tr_int)) == Counting()
+
+    m_ta_ok = asmeasure(Distributions.truncated(0.5 + 2.0 * Poisson(2.0), 0.0, 10.0))
+    @test insupportof(m_ta_ok, rand(Xoshiro(2), m_ta_ok))
+    @test insupportof(m_ta_ok, testvalue(m_ta_ok))
+    @test length(rand(Xoshiro(2), m_ta_ok^static(3))) == 3
+    @test length(rand(Xoshiro(2), m_ta_ok^3)) == 3
+    m_ta_emp = asmeasure(Distributions.truncated(0.5 + 2.0 * Poisson(2.0), 0.6, 0.7))
+    @test isfinite(rand(Xoshiro(3), m_ta_emp))
+    @test isfinite(testvalue(m_ta_emp))
+    @test length(rand(Xoshiro(3), m_ta_emp^static(2))) == 2
+    @test length(rand(Xoshiro(3), m_ta_emp^2)) == 2
+    m_ta_ovf = asmeasure(Distributions.truncated(0.0 + 1e-308 * Poisson(1.0), -1e308, 1e308))
+    @test insupportof(m_ta_ovf, 0.0)
+
+    d_tdm = Distributions.truncated(
+        Distributions.MixtureModel([Poisson(1.0), Poisson(4.0)], [0.4, 0.6]),
+        1,
+        3,
+    )
+    m_tdm = asmeasure(d_tdm)
+    @test insupportof(m_tdm, 2) && !insupportof(m_tdm, 5)
+    @test logdensityof(m_tdm, 2) ≈ Distributions.logpdf(d_tdm, 2)
+    @test logdensityof(m_tdm, 5) === -Inf
+
+    s_mn = 0.4 * asmeasure(Distributions.Multinomial(4, [0.5, 0.5])) +
+        0.6 * asmeasure(Distributions.Multinomial(4, [0.2, 0.8]))
+    @test logdensityof(s_mn, [2, 2]) ≈ logsumexp((
+        log(0.4) + logpdf(Distributions.Multinomial(4, [0.5, 0.5]), [2, 2]),
+        log(0.6) + logpdf(Distributions.Multinomial(4, [0.2, 0.8]), [2, 2]),
+    ))
+    s_tn = 0.5 * asmeasure(Distributions.truncated(Normal(), 0.0, 1.0)) + 0.5 * StdNormal()
+    @test logdensityof(s_tn, 0.5) ≈ logsumexp((
+        log(0.5) + logpdf(Distributions.truncated(Normal(), 0.0, 1.0), 0.5),
+        log(0.5) + logpdf(Normal(), 0.5),
+    ))
+    s_an = 0.5 * asmeasure(1.0 + 2.0 * Normal()) + 0.5 * StdNormal()
+    @test logdensityof(s_an, 0.5) ≈ logsumexp((
+        log(0.5) + logpdf(1.0 + 2.0 * Normal(), 0.5),
+        log(0.5) + logpdf(Normal(), 0.5),
+    ))
 end

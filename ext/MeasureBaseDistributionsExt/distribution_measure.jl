@@ -435,6 +435,20 @@ function _preimage_upper(f::_ScalarAffine, m, bound, pos::Bool)
     float(x)
 end
 
+function _snap_integer_lower(::Type{E}, a) where {E<:Integer}
+    (isnothing(a) || a == -Inf) && return nothing, true
+    (isnan(a) || a > Float64(typemax(E))) && return nothing, false
+    ac = ceil(a)
+    ac < Float64(typemin(E)) ? (typemin(E), true) : (E(ac), true)
+end
+
+function _snap_integer_upper(::Type{E}, b) where {E<:Integer}
+    (isnothing(b) || b == Inf) && return nothing, true
+    (isnan(b) || b < Float64(typemin(E))) && return nothing, false
+    bf = floor(b)
+    bf > Float64(typemax(E)) ? (nothing, true) : (E(bf), true)
+end
+
 function _exact_trunc_affine(d::_TruncAffineDiscrete)
     u = d.untruncated
     lo, hi = something(d.lower, -Inf), something(d.upper, Inf)
@@ -442,8 +456,15 @@ function _exact_trunc_affine(d::_TruncAffineDiscrete)
     f, m, pos = _ScalarAffine(u.μ, u.σ), asmeasure(u.ρ), u.σ > 0
     a = _preimage_lower(f, m, pos ? lo : hi, pos)
     b = _preimage_upper(f, m, pos ? hi : lo, pos)
-    (a === Inf || b === -Inf || (!isnothing(a) && !isnothing(b) && a > b)) && return nothing
+    (a === Inf || b === -Inf) && return nothing
+    if eltype(u.ρ) <: Integer
+        a, ok_a = _snap_integer_lower(eltype(u.ρ), a)
+        b, ok_b = _snap_integer_upper(eltype(u.ρ), b)
+        (ok_a && ok_b) || return nothing
+    end
+    (!isnothing(a) && !isnothing(b) && a > b) && return nothing
     ρ_t = Distributions.truncated(u.ρ; lower = a, upper = b)
+    (ρ_t isa Distributions.Truncated && iszero(ρ_t.tp)) && return nothing
     Distributions.AffineDistribution(u.μ, u.σ, ρ_t)
 end
 

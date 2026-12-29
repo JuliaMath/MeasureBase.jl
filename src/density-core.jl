@@ -414,8 +414,6 @@ struct _MixedProductStrata{D,names} end
 @inline _combine_ref(::_TrivialRef, b) = b
 @inline _combine_ref(a, ::_TrivialRef) = a
 @inline _combine_ref(a::_TrivialRef, ::_TrivialRef) = a
-@inline _combine_ref(::_TrivialRef, ::_UnknownRef) = _UnknownRef()
-@inline _combine_ref(::_UnknownRef, ::_TrivialRef) = _UnknownRef()
 @inline _combine_ref(::_UnitLebesgueRef{K,B1}, ::_UnitLebesgueRef{K,B2}) where {K,B1,B2} =
     _UnitLebesgueRef{K,B1 & B2}()
 @inline _combine_ref(a::_UnitCountingRef{K}, ::_UnitCountingRef{K}) where {K} = a
