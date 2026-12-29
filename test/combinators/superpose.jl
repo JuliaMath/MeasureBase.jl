@@ -826,8 +826,18 @@ end
     s_j = SuperpositionMeasure(sa_j)
     @test insupportof(s_j, 0.2f0)
     @test logdensity_rel(s_j, Lebesgue(), 0.2f0) ≈ logdensityof(s_j, 0.2f0)
-    @test logdensityof(0.5f0 * s_j + 0.5f0 * Dirac(0.0f0), 0.25f0) ≈
-        log(0.5f0) + logdensityof(s_j, 0.25f0)
+    @test logdensity_rel(0.5f0 * s_j, Lebesgue(), 0.2f0) ≈
+        log(0.5f0) + logdensityof(s_j, 0.2f0)
+    s_jd = 0.5f0 * s_j + 0.5f0 * Dirac(0.0f0)
+    @test logdensityof(s_jd, 0.25f0) ≈ log(0.5f0) + logdensityof(s_j, 0.25f0)
+    @test logdensity_rel(s_jd, rootmeasure(s_jd), 0.25f0) ≈ logdensityof(s_jd, 0.25f0)
+    @test logdensityof(pushfwd(exp, s_j), 1.5f0) ≈
+        logdensityof(s_j, log(1.5f0)) - log(1.5f0)
+    @test logdensity_rel(
+        mintegrate_exp(x -> -x^2, rootmeasure(dev_atoms)),
+        StdNormal(),
+        0.0f0,
+    ) == Inf32
     @test insupportof(Dirac((0.0f0, 0.0f0)), JLArray([0.0f0, 0.0f0]))
     @test !insupportof(Dirac((0.0f0, 0.0f0)), JLArray([0.5f0, 0.0f0]))
     @test logdensityof(Dirac((0.0f0, 0.0f0)), JLArray([0.0f0, 0.0f0])) == 0.0f0

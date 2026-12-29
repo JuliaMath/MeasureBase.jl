@@ -111,7 +111,16 @@ end
 # Joins of roots of one kind have that kind (see `_root_kind`):
 @inline _root_kind(J::MeasureJoin) = _common_root_kind(J.roots)
 @inline _lebesgue_logd(J::MeasureJoin, x) = _max_logd(_lebesgue_logd, J.roots, x)
-@inline _atom_free(J::MeasureJoin) = all(_atom_free, J.roots)
+@inline function _atom_free(J::MeasureJoin)
+    rs = J.roots
+    if rs isa AbstractArray
+        isempty(rs) && return true
+        A = Core.Compiler.return_type(_atom_free, Tuple{eltype(rs)})
+        Base.issingletontype(A) && return instance(A)
+        _is_host_array(rs) || return !_any_component((r, _) -> !_atom_free(r), rs, false)
+    end
+    all(_atom_free, rs)
+end
 @inline _pushfwd_root(J::MeasureJoin) = _any_pushfwd_root(J.roots)
 
 # A finite join of point masses behaves like a finite counting support.
@@ -548,7 +557,7 @@ end
     if plan === _DirectSum() && k isa StaticInteger && 0 <= k < ndims(X)
         return _batched_direct_lse(s, cs, X, k)
     elseif k isa StaticInteger && 0 < k < ndims(X) && !_is_host_array(X) &&
-            _all_roots_equal(basemeasure(s))
+            (cs isa Tuple || _is_host_array(cs)) && _all_roots_equal(basemeasure(s))
         scores = map(c -> logdensities(c, X), cs)
         if all(a -> a isa AbstractArray && !_is_host_array(a), scores)
             return _functional_batched_lse_scores(scores)
@@ -830,7 +839,11 @@ end
 # Pushforward is linear, superpositions push forward component by component,
 # so that each component keeps or adapts its own root measure:
 function _pushfwd_impl(f, μ::SuperpositionMeasure, style::PushFwdStyle, varsize)
-    superpose(map(c -> _pushfwd_impl(f, c, style, varsize), μ.components))
+    cs = μ.components
+    if cs isa AbstractArray && !_is_host_array(cs)
+        return _pushfwd_with_style(f, μ, _pushfwd_style(style, f, μ), varsize)
+    end
+    superpose(map(c -> _pushfwd_impl(f, c, style, varsize), cs))
 end
 
 function basemeasure(μ::SuperpositionMeasure)

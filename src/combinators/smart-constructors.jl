@@ -235,6 +235,19 @@ end
 @inline _pushfwd_root(μ::AbstractProductMeasure) = _any_pushfwd_root(marginals(μ))
 @inline _pushfwd_root(μ::SuperpositionMeasure) = _any_pushfwd_root(μ.components)
 @inline _any_pushfwd_root(μs) = mapreduce(_pushfwd_root, |, values(μs); init = static(false))
+@inline function _any_pushfwd_root(μs::AbstractArray)
+    isempty(μs) && return static(false)
+    P = Core.Compiler.return_type(_pushfwd_root, Tuple{eltype(μs)})
+    Base.issingletontype(P) && return instance(P)
+    if !_is_host_array(μs)
+        _any_component((c, _) -> _pushfwd_root(c) isa _LocalRootMeasure, μs, false) &&
+            return _LocalRootMeasure()
+        _any_component((c, _) -> _pushfwd_root(c) === static(true), μs, false) &&
+            return static(true)
+        return static(false)
+    end
+    mapreduce(_pushfwd_root, |, μs; init = static(false))
+end
 
 # Avoid scanning homogeneous products, whose marginals can live on a device.
 @inline _atomic_draw(μ::ProductMeasure) = _any_atomic_draw(marginals(μ))

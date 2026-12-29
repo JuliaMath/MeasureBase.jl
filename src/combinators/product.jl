@@ -221,6 +221,19 @@ end
 @inline _root_kind(μ::ProductMeasure) = _common_root_kind(values(marginals(μ)))
 @inline _common_root_kind(mar) =
     isempty(mar) ? _AtomicRoot() : mapreduce(_root_kind, _join_root_kinds, mar)
+@inline function _common_root_kind(mar::AbstractArray)
+    isempty(mar) && return _AtomicRoot()
+    K = Core.Compiler.return_type(_root_kind, Tuple{eltype(mar)})
+    Base.issingletontype(K) && return instance(K)
+    if !_is_host_array(mar)
+        has_a = _any_component((r, _) -> _root_kind(r) isa _AtomicRoot, mar, false)
+        has_c = _any_component((r, _) -> _root_kind(r) isa _ContinuousRoot, mar, false)
+        has_o = _any_component((r, _) -> _root_kind(r) isa _OtherRoot, mar, false)
+        return has_o || (has_a && has_c) ? _OtherRoot() :
+            has_c ? _ContinuousRoot() : _AtomicRoot()
+    end
+    mapreduce(_root_kind, _join_root_kinds, mar)
+end
 @inline _join_root_kinds(a::K, ::K) where {K} = a
 @inline _join_root_kinds(::Any, ::Any) = _OtherRoot()
 @inline _lebesgue_logd(μ::ProductMeasure{<:Tuple}, x) =
