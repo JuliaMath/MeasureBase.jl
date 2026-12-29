@@ -188,20 +188,17 @@ Adapt.adapt_structure(to, μ::Dirac) = Dirac(Adapt.adapt(to, μ.x))
 @inline _ref_descriptor(::Type{<:Dirac{<:Number}}) = _UnitCountingRef{0}()
 @inline _ref_descriptor(::Type{<:Dirac{<:AbstractArray{<:Number,K}}}) where {K} =
     _UnitCountingRef{K}()
-@inline function _ref_descriptor(::Type{<:Dirac{T}}) where {D,T<:NTuple{D,Number}}
-    if 1 <= D <= 63
-        _ProductStratumRef{D,nothing,(UInt64(1) << D) - UInt64(1)}()
+@generated function _dirac_product_ref(::Val{D}, ::Val{names}) where {D,names}
+    if D isa Int && 1 <= D <= 63
+        mask = (UInt64(1) << D) - UInt64(1)
+        :(_ProductStratumRef{$D,$(QuoteNode(names)),$mask}())
     else
-        _UnknownRef()
+        :(_UnknownRef())
     end
 end
-@inline function _ref_descriptor(
+@inline _ref_descriptor(::Type{<:Dirac{T}}) where {D,T<:NTuple{D,Number}} =
+    _dirac_product_ref(Val(D), Val(nothing))
+@inline _ref_descriptor(
     ::Type{<:Dirac{NamedTuple{names,T}}},
-) where {names,D,T<:NTuple{D,Number}}
-    if 1 <= D <= 63
-        _ProductStratumRef{D,names,(UInt64(1) << D) - UInt64(1)}()
-    else
-        _UnknownRef()
-    end
-end
+) where {names,D,T<:NTuple{D,Number}} = _dirac_product_ref(Val(D), Val(names))
 @inline _root_insupport(μ::Dirac, x) = _insupport_mask(insupportof(μ, x))

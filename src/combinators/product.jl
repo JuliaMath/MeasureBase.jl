@@ -115,6 +115,10 @@ struct ProductMeasure{M} <: AbstractProductMeasure
     marginals::M
 end
 
+function basemeasure(d::ProductMeasure{<:NamedTuple{names}}) where {names}
+    productmeasure(NamedTuple{names}(map(basemeasure, values(marginals(d)))))
+end
+
 # Each base step advances all the factors together.
 @inline function _same_type_base_depth(μ::ProductMeasure, b)
     ms = marginals(μ)
@@ -179,10 +183,23 @@ end
 # Relative densities between products evaluate marginal-wise. Support
 # checks happen at the logdensity_rel level for the whole products, so the
 # unsafe marginal evaluation suffices here:
-@inline _relative_support(μ::ProductMeasure{<:Tuple}, x) =
-    mapreduce(_relative_support, &, marginals(μ), _product_variate(μ, x); init = true)
-@inline _relative_support(μ::ProductMeasure{<:NamedTuple}, x) =
-    mapreduce(_relative_support, &, values(marginals(μ)), _named_values(μ, x); init = true)
+@inline function _relative_support(μ::ProductMeasure{<:Tuple}, x)
+    xs = _product_variate(μ, x)
+    _check_marginal_count(marginals(μ), xs)
+    reduce(&, map(_relative_support, marginals(μ), xs); init = true)
+end
+@inline _relative_support(μ::ProductMeasure{<:NamedTuple}, x) = reduce(
+    &,
+    map(_relative_support, values(marginals(μ)), _named_values(μ, x));
+    init = true,
+)
+@inline function _root_insupport(μ::ProductMeasure{<:Tuple}, x)
+    xs = _product_variate(μ, x)
+    _check_marginal_count(marginals(μ), xs)
+    reduce(&, map(_root_insupport, marginals(μ), xs); init = true)
+end
+@inline _root_insupport(μ::ProductMeasure{<:NamedTuple}, x) =
+    reduce(&, map(_root_insupport, values(marginals(μ)), _named_values(μ, x)); init = true)
 @inline _relative_support(μ::ProductMeasure{<:AbstractArray}, x::AbstractArray) =
     all(broadcast(_relative_support, marginals(μ), x))
 @inline function _relative_support(μ::ProductMeasure{<:AbstractArray{M}}, x::AbstractArray{<:Number}) where {M}

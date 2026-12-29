@@ -417,11 +417,16 @@ end
 
 @inline function _unattained_product_tuple(cs::Tuple, ps::Tuple, x)
     z = _neg_inf_logd(x)
-    conflict = mapreduce(|, cs, ps) do c, p
-        undom = !iszero(p) & !mapreduce(q -> _strictly_dominated(p, q), |, ps)
-        _select(undom, () -> !isneginf(_component_logd(c, x)), () -> false)
-    end
+    conflict = _any_unattained_conflict(cs, ps, ps, x)
     ifelse(conflict, oftype(z, NaN), z)
+end
+
+@inline _any_unattained_conflict(::Tuple{}, ::Tuple{}, ::Tuple, ::Any) = false
+@inline function _any_unattained_conflict(cs::Tuple, ps_rem::Tuple, ps_all::Tuple, x)
+    c, p = first(cs), first(ps_rem)
+    undom = !iszero(p) & !mapreduce(q -> _strictly_dominated(p, q), |, ps_all; init = false)
+    here = _select(undom, () -> !isneginf(_component_logd(c, x)), () -> false)
+    here | _any_unattained_conflict(Base.tail(cs), Base.tail(ps_rem), ps_all, x)
 end
 
 function _superpos_logd(::_StratifiedProduct, cs::AbstractArray, x)
