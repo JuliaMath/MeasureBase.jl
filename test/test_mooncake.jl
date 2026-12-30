@@ -62,5 +62,21 @@ _mooncake_gradient(f, x) = Mooncake.value_and_gradient!!(
         @test _mooncake_gradient(f, 40.0) ≈ exp(-40.0) / φ(f(40.0))
         f = transport_to(StdNormal(), StdLogistic())
         @test _mooncake_gradient(f, 40.0) ≈ exp(-40.0) / (1 + exp(-40.0))^2 / φ(f(40.0))
+        g = transport_to(StdLogistic(), StdNormal())
+        for z in (-9.0, -0.7, 0.0, 1e-17, 0.7, 9.0, 20.0)
+            @test _mooncake_gradient(g, z) ≈ ForwardDiff.derivative(g, z) rtol = 1e-11
+        end
+        rng = Random.Xoshiro(12345)
+        for (k, args) in (
+            (MeasureBase._erf, (0.8,)),
+            (MeasureBase._erf, (-0.3, 1.1)),
+            (MeasureBase._erfc, (1.2,)),
+            (MeasureBase._erfcx, (2.5,)),
+            (MeasureBase._logerfc, (-1.2,)),
+            (MeasureBase._erfinv, (0.6,)),
+            (MeasureBase._erfcinv, (0.05,)),
+        )
+            Mooncake.TestUtils.test_rule(rng, k, args...; is_primitive = true, mode = Mooncake.ReverseMode)
+        end
     end
 end

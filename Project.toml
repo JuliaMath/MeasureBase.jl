@@ -12,6 +12,7 @@ Compat = "34da2185-b29b-5c13-b0c7-acf172513d20"
 ConstantRNGs = "aa9b60e7-6b1c-4c29-a6e5-e43521412437"
 ConstructionBase = "187b0558-2788-49d3-abe0-74a17ed4e7c9"
 DensityInterface = "b429d917-457f-4dbc-8f4c-0cc954292b1d"
+ErrorFunctions = "2c39ee0e-4d4b-4c01-b2d1-d0afa8f63b50"
 FillArrays = "1a297f60-69ca-5386-bcde-b61e274b549b"
 FunctionChains = "8e6b2b91-af83-483e-ba35-d00930e4cf9b"
 HeterogeneousComputing = "2182be2a-124f-4a91-8389-f06db5907a21"
@@ -59,9 +60,10 @@ MeasureBaseDistributionsChainRulesCoreExt = ["Distributions", "ChainRulesCore"]
 MeasureBaseDistributionsForwardDiffExt = ["Distributions", "ForwardDiff"]
 MeasureBaseDistributionsForwardDiffPullbacksExt = ["Distributions", "ForwardDiffPullbacks", "ChainRulesCore"]
 MeasureBaseDistributionsMooncakeExt = ["Distributions", "Mooncake", "ChainRulesCore"]
+MeasureBaseEnzymeCoreExt = "EnzymeCore"
 MeasureBaseForwardDiffExt = "ForwardDiff"
 MeasureBaseForwardDiffPullbacksExt = "ForwardDiffPullbacks"
-MeasureBaseMooncakeExt = "Mooncake"
+MeasureBaseMooncakeExt = ["Mooncake", "ChainRulesCore"]
 MeasureBaseReactantExt = ["Reactant", "EnzymeCore"]
 MeasureBaseSPIRVIntrinsicsExt = "SPIRVIntrinsics"
 MeasureBaseTestExt = "Test"
@@ -81,6 +83,7 @@ Distributions = "0.25.96"
 # Older Enzyme compilers abort on Julia 1.13.4's array-allocation metadata.
 Enzyme = ">= 0.13.220"
 EnzymeCore = "0.8.17"
+ErrorFunctions = "1.1.1"
 FillArrays = "0.12, 0.13, 1"
 ForwardDiff = "0.10, 1"
 ForwardDiffPullbacks = "0.2"

@@ -8,25 +8,59 @@
 @inline _normlogccdf(z) = _logerfc(z * invsqrt2) - logtwo
 
 # Complementary standard normal cdf, accurate for large positive arguments:
-@inline _normccdf(z) = erfc(z * invsqrt2) / 2
+@inline _normccdf(z) = _erfc(z * invsqrt2) / 2
 
 # In the upper tails via the log-ccdf and its inverse, the square of `z`
 # must not overflow:
 @inline function transport_def(::StdExponential, ::StdNormal, z)
-    ifelse(z < zero(z), -log1p(-Φ(min(z, zero(z)))), -_normlogccdf(min(z, sqrt(floatmax(float(real_numtype(typeof(z))))))))
+    T = float(real_numtype(typeof(z)))
+    zmax = sqrt(floatmax(T))
+    lower = z < zero(z)
+    _select(
+        lower,
+        () -> -log1p(-Φ(ifelse(lower, z, zero(z)))),
+        () -> -_normlogccdf(ifelse(z > zmax, zmax, ifelse(lower, zero(z), z))),
+    )
 end
 
 @inline function transport_def(::StdNormal, μ::StdExponential, x)
-    x = float(x)
-    l2 = oftype(float(x), logtwo)
-    lower = x < l2
-    _nan_outside(μ, x, ifelse(lower, Φinv(_unit_interior(-expm1(-x))), -_norminvlogcdf(-ifelse(lower, l2, float(x)))))
+    xf = float(x)
+    l2 = oftype(xf, logtwo)
+    lower = xf < l2
+    y = _select(
+        lower,
+        () -> Φinv(_unit_interior(-expm1(-ifelse(xf < zero(xf), zero(xf), ifelse(lower, xf, zero(xf)))))),
+        () -> -_norminvlogcdf(-ifelse(lower, l2, xf)),
+    )
+    _nan_outside(μ, x, y)
 end
 
-@inline transport_def(::StdLogistic, ::StdNormal, z) = _normlogcdf(z) - _normlogccdf(z)
+@inline function transport_def(::StdLogistic, ::StdNormal, z)
+    T = float(real_numtype(typeof(z)))
+    zf = float(z)
+    zmax = sqrt(floatmax(T))
+    central = abs(zf) < T(0.7)
+    _select(
+        central,
+        () -> 2 * atanh(_erf(ifelse(central, zf, zero(zf)) * invsqrt2)),
+        () -> begin
+            neg = zf < zero(zf)
+            a_raw = ifelse(neg, -zf, zf)
+            a_lo = ifelse(central, T(0.7), a_raw)
+            a = ifelse(a_lo > zmax, zmax, a_lo)
+            y = _select(a < T(9), () -> log1p(-_normccdf(a)) - _normlogccdf(a), () -> -_normlogccdf(a))
+            ifelse(neg, -y, y)
+        end,
+    )
+end
 
 @inline function transport_def(::StdNormal, ::StdLogistic, l)
-    ifelse(l < zero(l), Φinv(_unit_interior(logistic(l))), -Φinv(_unit_interior(logistic(-l))))
+    lower = l < zero(l)
+    _select(
+        lower,
+        () -> Φinv(_unit_interior(logistic(ifelse(lower, l, zero(l))))),
+        () -> -Φinv(_unit_interior(logistic(-ifelse(lower, zero(l), l)))),
+    )
 end
 
 @inline transport_def(::StdLogistic, μ::StdExponential, x) = _nan_outside(μ, x, log(_positive_prob(abs(expm1(-float(x))))) + x)

@@ -252,6 +252,36 @@ for (D, S) in [
     end
 end
 
+# Route the 1-arg Stieltjes measure functions and quantiles of Normal through
+# StdNormal (and ErrorFunctions) as well, so that they avoid C library calls,
+# stay in the working precision and run on devices:
+@inline function _normal_finite_z(d::Normal, x::Real)
+    δ = x - d.μ
+    # Zero-scale laws include the atom in their lower tail.
+    z = ifelse(iszero(d.σ) & iszero(δ), one(δ), δ) / d.σ
+    convert(_result_numtype(d, x), z)
+end
+@inline MeasureBase.smf(d::Normal, x::Real) =
+    _dist_smf((d, y) -> MeasureBase.smf(StdNormal(), _normal_finite_z(d, y)), d, x, x > 0)
+@inline MeasureBase.csmf(d::Normal, x::Real) =
+    _dist_smf((d, y) -> MeasureBase.csmf(StdNormal(), _normal_finite_z(d, y)), d, x, x < 0)
+@inline MeasureBase.logsmf(d::Normal, x::Real) =
+    _dist_logsmf((d, y) -> MeasureBase.logsmf(StdNormal(), _normal_finite_z(d, y)), d, x, x > 0)
+@inline MeasureBase.logcsmf(d::Normal, x::Real) =
+    _dist_logsmf((d, y) -> MeasureBase.logcsmf(StdNormal(), _normal_finite_z(d, y)), d, x, x < 0)
+@inline MeasureBase.invsmf(d::Normal, p::Real) = _std_to_affine(d, MeasureBase.invsmf(StdNormal(), p))
+@inline MeasureBase.invcsmf(d::Normal, p::Real) = _std_to_affine(d, MeasureBase.invcsmf(StdNormal(), p))
+@inline function MeasureBase.invlogsmf(d::Normal, logp::Real)
+    z = MeasureBase.invlogsmf(StdNormal(), logp)
+    R = _result_numtype(d, z)
+    ifelse(logp == -Inf, convert(R, -Inf), _std_to_affine(d, ifelse(isinf(z), zero(z), z)))
+end
+@inline function MeasureBase.invlogcsmf(d::Normal, logp::Real)
+    z = MeasureBase.invlogcsmf(StdNormal(), logp)
+    R = _result_numtype(d, z)
+    ifelse(logp == -Inf, convert(R, Inf), _std_to_affine(d, ifelse(isinf(z), zero(z), z)))
+end
+
 # Infinite interval ends stay exact, also for derivatives with respect to the
 # parameters (the affine map gives them NaN partials):
 @inline function _interval_end_to_std(d::Distribution{Univariate}, x::Real)

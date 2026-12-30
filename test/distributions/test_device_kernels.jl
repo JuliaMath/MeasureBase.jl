@@ -95,6 +95,7 @@ using StructArrays: StructArray
     @testset "Gamma and Beta with device-valued shapes" begin
         for T in (Float32, Float64)
             for (ds, xs) in (
+                (Normal.(T[-1.0, 0.3, 2.0], T[0.5, 1.7, 3.0]), T[-1.5, 0.8, 5.0]),
                 (Gamma.(T[0.3, 2.3, 12], T[1, 1.2, 0.7]), T[0.03, 1.4, 9.0]),
                 (Beta.(T[0.5, 2.5, 2.0], T[0.5, 3.5, 12]), T[0.02, 0.7, 0.1]),
             )
