@@ -497,9 +497,13 @@ function _superpos_logd(::_GeneralSuperposition, cs, x)
         end
         plan === _GeneralSuperposition() || return _superpos_logd(plan, cs, x)
     end
-    roots = map(c -> rootmeasure(localmeasure(c, x)), cs)
-    _superpos_join_logd(cs, _measure_join(roots), x)
+    # A join of singleton roots is known from its type, without building the roots:
+    J = Core.Compiler.return_type(_local_root_join, Tuple{typeof(cs),typeof(x)})
+    join = Base.issingletontype(J) ? instance(J) : _local_root_join(cs, x)
+    _superpos_join_logd(cs, join, x)
 end
+
+_local_root_join(cs, x) = _measure_join(map(c -> rootmeasure(localmeasure(c, x)), cs))
 
 function _runtime_array_plan(cs::AbstractArray)
     d = _type_ref_summary(typeof(@inbounds(cs[firstindex(cs)])))

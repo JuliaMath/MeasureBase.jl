@@ -93,6 +93,16 @@ MeasureBase.mspace_flatsize(::Type{_BoxedNormal}) = ()
 MeasureBase._ref_descriptor(::Type{_BoxedNormal}) = MeasureBase._UnitLebesgueRef{0,true}()
 MeasureBase.logdensity_def(m::_BoxedNormal, x) = -m.s[] * x^2
 
+# Like a measure defined in another package, without a reference descriptor and
+# with a base measure that the compiler can't drop, since `log` may throw:
+struct _DownstreamNormal <: AbstractMeasure
+    s::Float64
+end
+MeasureBase.basemeasure(m::_DownstreamNormal) = weightedmeasure(log(m.s) / 2, LebesgueBase())
+MeasureBase.insupportof(::_DownstreamNormal, x::Real) = isfinite(x)
+MeasureBase.mspace_flatsize(::Type{_DownstreamNormal}) = ()
+MeasureBase.logdensity_def(m::_DownstreamNormal, x) = -m.s * x^2
+
 struct _ExplodingLebesgue <: AbstractMeasure end
 MeasureBase.basemeasure(::_ExplodingLebesgue) = LebesgueBase()
 MeasureBase.insupportof(::_ExplodingLebesgue, x::Real) = isfinite(x)
@@ -627,6 +637,39 @@ end
         @test logdensityof(p_emp, ()) == 0.0 && logdensityof(pn_emp, (;)) == 0.0
         @test logdensity_rel(Dirac(()), p_emp, ()) == 0.0
         @test logdensity_rel(Dirac((;)), pn_emp, (;)) == 0.0
+    end
+end
+
+# Without reference descriptors the join of the roots may still be known from the
+# component types alone, and doesn't have to be constructed:
+@testset "superpositions with a common singleton root" begin
+    total(s) = sum(x -> logdensityof(s, x), range(-1.0, 1.0; length = 100))
+    for K in (1, 2, 10)
+        cs = [weightedmeasure(-log(K), _DownstreamNormal(0.5k)) for k in 1:K]
+        s = SuperpositionMeasure(cs)
+        @test MeasureBase._superpos_plan(typeof(cs)) === MeasureBase._GeneralSuperposition()
+        # No more allocations than with a reference descriptor (zero from Julia 1.13 on):
+        planned = SuperpositionMeasure([weightedmeasure(-log(K), StdNormal()) for _ in 1:K])
+        @test allocations_of(total, s) <= allocations_of(total, planned)
+        for x in (-Inf, -1.0, 0.0, 0.4, 0.4f0, 1, Inf)
+            y = logdensityof(s, x)
+            @test y ≈ logsumexp([logdensityof(c, x) for c in cs])
+            @test y ≈ logdensityof(SuperpositionMeasure(Tuple(cs)), x)
+        end
+        @test logdensities(s, [0.1, 0.4]) ≈ [logdensityof(s, 0.1), logdensityof(s, 0.4)]
+        dref = ForwardDiff.derivative(x -> logsumexp([logdensityof(c, x) for c in cs]), 0.4)
+        @test ForwardDiff.derivative(x -> logdensityof(s, x), 0.4) ≈ dref
+        @test Zygote.gradient(x -> logdensityof(s, x), 0.4)[1] ≈ dref
+    end
+
+    # Root types that carry a value still have to be compared:
+    tilted(a, b) = SuperpositionMeasure([asmeasure(_TiltedDist(a)), asmeasure(_TiltedDist(b))])
+    @test logdensityof(tilted(1.5, 1.5), 0.4) ≈
+        log(2) + logdensityof(asmeasure(_TiltedDist(1.5)), 0.4)
+    let s = tilted(1.5, 0.5)
+        @test logdensityof(s, 0.4) ≈ logdensity_rel(s, rootmeasure(s), 0.4)
+        @test !(logdensityof(s, 0.4) ≈
+            logsumexp([logdensityof(c, 0.4) for c in s.components]))
     end
 end
 
