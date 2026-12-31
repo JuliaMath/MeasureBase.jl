@@ -93,12 +93,13 @@ MeasureBase.mspace_flatsize(::Type{_BoxedNormal}) = ()
 MeasureBase._ref_descriptor(::Type{_BoxedNormal}) = MeasureBase._UnitLebesgueRef{0,true}()
 MeasureBase.logdensity_def(m::_BoxedNormal, x) = -m.s[] * x^2
 
-# Like a measure defined in another package, without a reference descriptor and
-# with a base measure that the compiler can't drop, since `log` may throw:
+# Like a measure defined in another package, without a reference descriptor.
+# Counts how often its base measure is built, which finding its root does too:
+const _BASES_BUILT = Ref(0)
 struct _DownstreamNormal <: AbstractMeasure
     s::Float64
 end
-MeasureBase.basemeasure(m::_DownstreamNormal) = weightedmeasure(log(m.s) / 2, LebesgueBase())
+MeasureBase.basemeasure(::_DownstreamNormal) = (_BASES_BUILT[] += 1; LebesgueBase())
 MeasureBase.insupportof(::_DownstreamNormal, x::Real) = isfinite(x)
 MeasureBase.mspace_flatsize(::Type{_DownstreamNormal}) = ()
 MeasureBase.logdensity_def(m::_DownstreamNormal, x) = -m.s * x^2
@@ -643,14 +644,18 @@ end
 # Without reference descriptors the join of the roots may still be known from the
 # component types alone, and doesn't have to be constructed:
 @testset "superpositions with a common singleton root" begin
-    total(s) = sum(x -> logdensityof(s, x), range(-1.0, 1.0; length = 100))
+    function bases_built(μ, x)
+        _BASES_BUILT[] = 0
+        logdensityof(μ, x)
+        _BASES_BUILT[]
+    end
     for K in (1, 2, 10)
         cs = [weightedmeasure(-log(K), _DownstreamNormal(0.5k)) for k in 1:K]
         s = SuperpositionMeasure(cs)
         @test MeasureBase._superpos_plan(typeof(cs)) === MeasureBase._GeneralSuperposition()
-        # No more allocations than with a reference descriptor (zero from Julia 1.13 on):
-        planned = SuperpositionMeasure([weightedmeasure(-log(K), StdNormal()) for _ in 1:K])
-        @test allocations_of(total, s) <= allocations_of(total, planned)
+        # Only for the densities of the components, not for their roots:
+        @test bases_built(s, 0.4) == sum(c -> bases_built(c, 0.4), cs)
+        @test bases_built(SuperpositionMeasure(Tuple(cs)), 0.4) == bases_built(s, 0.4)
         for x in (-Inf, -1.0, 0.0, 0.4, 0.4f0, 1, Inf)
             y = logdensityof(s, x)
             @test y ≈ logsumexp([logdensityof(c, x) for c in cs])
