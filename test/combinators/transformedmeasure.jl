@@ -98,6 +98,9 @@ using IrrationalConstants: loghalf
 
     @test logdensities(μ, [-1.0, 1.0]) ≈ [-Inf, logdensityof(μ, 1.0)]
     @test MeasureBase.insupportof(μ, -1.0) == false && MeasureBase.insupportof(μ, 1.0) == true
+    for x in ("a string", [0.5], missing, nothing, :x, (1, 2), 1 + 2im)
+        @test MeasureBase.insupportof(μ, x) === false
+    end
     @test logdensityof(Half(2 * StdNormal()), 1.0) ≈ log(2) + logdensityof(μ, 1.0)
 
     # Half requires scalar variates and parents symmetric about zero:

@@ -1,4 +1,5 @@
 using FillArrays: Fill, Zeros
+using IntervalSets: (..)
 
 d = mintegrate_exp(x -> -x^2, Lebesgue(ℝ))
 
@@ -191,6 +192,13 @@ end
     @testset "PowerMeasure" begin
         @test repr(Lebesgue(ℝ)^5) == "Lebesgue(ℝ) ^ 5"
         @test repr(Lebesgue(ℝ)^(3, 2)) == "Lebesgue(ℝ) ^ (3, 2)"
+        # No type parameters, also for measures inside of others
+        @test repr(StdNormal()) == "StdNormal()"
+        @test repr(truncate(StdNormal(), 0..2)) == "truncate(StdNormal(), 0 .. 2)"
+        @test repr(normalize(truncate(StdNormal(), 0..2))) == "normalize(truncate(StdNormal(), 0 .. 2))"
+        @test repr(restrict(isodd, CountingBase())) == "RestrictedMeasure(isodd, CountingBase())"
+        @test repr(likelihoodof(Dirac, 1.5)) == "Likelihood(Dirac, 1.5)"
+        @test repr(MIME("text/plain"), likelihoodof(Dirac, 1.5)) == "Likelihood(Dirac, 1.5)"
     end
 end
 

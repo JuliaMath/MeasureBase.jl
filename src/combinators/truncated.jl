@@ -77,10 +77,12 @@ basemeasure(t::TruncatedMeasure) = basemeasure(t.parent)
 
 @inline _in_truncation(t::TruncatedMeasure, x) = (t.lo <= x) & (x <= t.hi)
 
-@inline insupportof(t::TruncatedMeasure, x) = _insupport_and(_in_truncation(t, x), insupportof(t.parent, x))
+@inline insupportof(t::TruncatedMeasure, x::Number) = !(x isa Complex) && _insupport_and(_in_truncation(t, x), insupportof(t.parent, x))
+@inline insupportof(::TruncatedMeasure, ::Any) = false
 
 @inline function logdensityof_impl(t::TruncatedMeasure, x)
-    _checksupport(_in_truncation(t, x), _dynamic_logd(logdensityof_impl(t.parent, x), x))
+    ℓ = _dynamic_logd(logdensityof_impl(t.parent, x), x)
+    _checksupport(_in_truncation(t, x), ℓ)
 end
 
 @inline logdensity_def(t::TruncatedMeasure, x) = logdensity_def(t.parent, x)
@@ -204,4 +206,4 @@ end
 @inline transport_from_std(::Type{StdUniform}, t::TruncatedMeasure, u) =
     _nan_outside(StdUniform(), u, _truncated_quantile(t, _unit_interior(u), false))
 
-Pretty.quoteof(t::TruncatedMeasure) = :(truncate($(Pretty.quoteof(t.parent)), $(t.lo) .. $(t.hi)))
+Pretty.quoteof(t::TruncatedMeasure) = :(truncate($(t.parent), $(t.lo) .. $(t.hi)))

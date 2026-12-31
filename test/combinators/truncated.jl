@@ -48,6 +48,7 @@ end
             @test logdensityof(t, x) == -Inf
             @test !insupportof(t, x)
         end
+        @test !insupportof(t, "a string") && !insupportof(t, [0.5]) && !insupportof(t, missing) && !insupportof(t, 1 + 2im)
 
         n = normalize(t)
         @test n isa NormalizedMeasure && massof(n) == 1

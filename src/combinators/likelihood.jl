@@ -193,16 +193,14 @@ Likelihood(k, x::X) where {X} = Likelihood{Core.Typeof(k),X}(k, x)
 likelihood_kernel(ℒ::Likelihood) = ℒ.k
 likelihood_obs(ℒ::Likelihood) = ℒ.x
 
-function Pretty.quoteof(ℒ::Likelihood)
-    k = Pretty.quoteof(ℒ.k)
-    x = Pretty.quoteof(ℒ.x)
-    :(Likelihood($k, $x))
-end
+Pretty.quoteof(ℒ::Likelihood) = :(Likelihood($(ℒ.k), $(ℒ.x)))
 
 function Base.show(io::IO, ℒ::Likelihood)
     io = IOContext(io, :compact => true)
     Pretty.pprint(io, ℒ)
 end
+# Likelihoods are functions, which the REPL would show by their type
+Base.show(io::IO, ::MIME"text/plain", ℒ::Likelihood) = show(io, ℒ)
 
 
 @doc raw"""
