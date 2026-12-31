@@ -42,6 +42,13 @@ basemeasure(d::Dirac) = d
 
 massof(::Dirac) = static(1.0)
 
+smf(d::Dirac{<:Real}, x::Real) = _point_smf(d.x <= x, d.x, x)
+csmf(d::Dirac{<:Real}, x::Real) = _point_smf(x < d.x, d.x, x)
+@inline function _point_smf(has_point, a, x)
+    T = float(promote_type(typeof(a), typeof(x)))
+    ifelse(isnan(x), T(NaN), ifelse(has_point, one(T), zero(T)))
+end
+
 function logdensityof_impl(μ::Dirac, x::Number)
     R = float(typeof(x))
     _checksupport(insupportof(μ, x), zero(R))

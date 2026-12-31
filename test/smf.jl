@@ -214,3 +214,43 @@ end
         @test invsmf(h, smf(h, x)) ≈ x rtol = 4 * eps()
     end
 end
+
+@testset "Superpositions and point masses" begin
+    n, l = StdNormal(), StdLogistic()
+    mix = superpose(weightedmeasure(log(0.3), n), weightedmeasure(log(0.7), l))
+    same = superpose([weightedmeasure(log(w), n) for w in (0.25, 0.75)])
+    spike = superpose(weightedmeasure(log(0.4), Dirac(0.5)), weightedmeasure(log(0.6), n))
+
+    for f in (smf, csmf), x in (-3.0, 0.2, 0.5, 40.0)
+        @test @inferred(f(mix, x)) ≈ 0.3 * f(n, x) + 0.7 * f(l, x)
+        @test @inferred(f(same, x)) ≈ f(n, x)
+        @test @inferred(f(spike, x)) ≈ 0.4 * f(Dirac(0.5), x) + 0.6 * f(n, x)
+    end
+    @test smf(mix, 0.0, 1e-12) ≈ 0.3 * smf(n, 0.0, 1e-12) + 0.7 * smf(l, 0.0, 1e-12) rtol = 1e-14
+
+    # Both tails keep their precision, also where the masses underflow
+    @test logsmf(same, -50.0) ≈ logsmf(n, -50.0) && logcsmf(same, 50.0) ≈ logcsmf(n, 50.0)
+    @test @inferred(logcsmf(mix, 800.0)) ≈ log(0.7) + logcsmf(l, 800.0)
+    @test logsmf(superpose(n, Dirac(0.0)), -1.0) ≈ logsmf(n, -1.0)
+
+    # The mass of a point mass jumps at the point, and `smf` is right-continuous
+    d = Dirac(0.5)
+    @test (smf(d, prevfloat(0.5)), smf(d, 0.5), csmf(d, prevfloat(0.5)), csmf(d, 0.5)) === (0.0, 1.0, 1.0, 0.0)
+    @test smf(Dirac(2), 2) === 1.0 && smf(Dirac(0.5f0), 0.5f0) === 1.0f0
+    @test isnan(smf(d, NaN)) && isnan(csmf(d, NaN))
+    @test smf(d, 0.0, 0.5) == 1 && smf(d, 0.5, 1.0) == 0 && smf(d, 0.5, 0.0) == -1
+    @test massof(spike, Interval{:open,:closed}(0.0, 0.5)) ≈ 0.4 + 0.6 * smf(n, 0.0, 0.5)
+    @test smf(Dirac([0.5]), 0.5) isa MeasureBase.NoSMF
+
+    # A superposition with a component that has no `smf` has none either
+    for f in (smf, csmf, logsmf, logcsmf)
+        @test f(superpose(n^2, n^2), 0.0) isa MeasureBase.NoSMF
+        @test f(superpose([n^2, n^2]), 0.0) isa MeasureBase.NoSMF
+    end
+
+    # Truncations only need an inverse for draws and transports
+    t = normalize(truncate(mix, -1.0 .. 2.0))
+    @test logdensityof(t, 0.3) ≈ logdensityof(mix, 0.3) - log(smf(mix, -1.0, 2.0))
+    @test_throws ArgumentError rand(t)
+    @test_throws ArgumentError truncate(spike, -1.0 .. 2.0)
+end
