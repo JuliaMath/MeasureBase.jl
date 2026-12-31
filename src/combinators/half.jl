@@ -76,15 +76,31 @@ _normalizing_logmass(μ::Half, mass) = _normalizing_logmass(unhalf(μ), mass)
 # The fold doubles the upper half of the parent, the Stieltjes measure
 # functions scale with the mass of the parent. They build on the interval
 # masses of the parent above zero, which stay accurate close to zero:
-smf(μ::Half, x) = _half_smf(μ.parent, x)
-smf(μ::Half, a, x) = 2 * smf(μ.parent, max(a, zero(a)), max(x, zero(x)))
-csmf(μ::Half, x) = 2 * csmf(μ.parent, max(x, zero(x)))
-invsmf(μ::Half, p) = _nan_outside_mass(μ, p, invsmf(μ.parent, zero(p), p / 2))
-invcsmf(μ::Half, p) = _nan_outside_mass(μ, p, invcsmf(μ.parent, p / 2))
-logcsmf(μ::Half, x) = logtwo + logcsmf(μ.parent, max(x, zero(x)))
-invlogcsmf(μ::Half, logp) = _nan_outside_logmass(μ, logp, invlogcsmf(μ.parent, logp - logtwo))
+@inline smf(μ::Half, x) = _half_smf(μ.parent, x)
+@inline smf(μ::Half, a, x) = 2 * smf(μ.parent, max(a, zero(a)), max(x, zero(x)))
+@inline csmf(μ::Half, x) = 2 * csmf(μ.parent, max(x, zero(x)))
+@inline invsmf(μ::Half, p) = _nan_outside_mass(μ, p, _half_invsmf(μ.parent, p))
+@inline invcsmf(μ::Half, p) = _nan_outside_mass(μ, p, invcsmf(μ.parent, p / 2))
+@inline logcsmf(μ::Half, x) = logtwo + logcsmf(μ.parent, max(x, zero(x)))
+@inline invlogcsmf(μ::Half, logp) = _nan_outside_logmass(μ, logp, invlogcsmf(μ.parent, logp - logtwo))
 
 @inline _half_smf(ν, x) = 2 * smf(ν, zero(x), max(x, zero(x)))
+@inline _half_smf(::StdNormal, x) = @inline _erf(max(x, zero(x)) * invsqrt2)
+
+@inline _half_invsmf(ν, p) = invsmf(ν, zero(p), p / 2)
+@inline function _half_invsmf(::StdNormal, p)
+    q = float(p)
+    central = q < oftype(q, 0.75)
+    y = _select(
+        central,
+        () -> _erfinv(ifelse(q < zero(q), zero(q), ifelse(central, q, zero(q)))),
+        () -> begin
+            c = one(q) - ifelse(q > one(q), one(q), ifelse(central, oftype(q, 0.75), q))
+            _erfcinv(ifelse(c < _prob_floor(c), _prob_floor(c), c))
+        end,
+    )
+    return y * sqrt2
+end
 
 @inline _nan_outside_mass(μ, p, x) = ifelse((zero(p) <= p) & (p <= massof(μ)), x, oftype(x, NaN))
 @inline _nan_outside_logmass(μ, logp, x) = ifelse(logp <= _logmass(massof(μ)), x, oftype(x, NaN))
@@ -92,5 +108,5 @@ invlogcsmf(μ::Half, logp) = _nan_outside_logmass(μ, logp, invlogcsmf(μ.parent
 # Transports map the normalized law, the fold of the normalized parent:
 @inline transport_to_std(::Type{StdUniform}, μ::Half, x) = _nan_outside(μ, x, _half_smf(normalize(μ.parent), x))
 @inline function transport_from_std(::Type{StdUniform}, μ::Half, u)
-    _nan_outside(StdUniform(), u, invsmf(normalize(μ.parent), zero(u), _unit_interior(u) / 2))
+    _nan_outside(StdUniform(), u, _half_invsmf(normalize(μ.parent), _unit_interior(u)))
 end

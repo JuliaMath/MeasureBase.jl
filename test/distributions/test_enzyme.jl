@@ -127,7 +127,7 @@ end
 end
 
 @testset "Enzyme normal log-tail derivatives" begin
-    for T in (Float32, Float64), x in T.((-16, 0, 16))
+    for T in (Float32, Float64), x in T.((-16, -2, 0, 2, 16))
         for (f, reference) in ((logsmf, logcdf), (logcsmf, logccdf))
             expected =
                 T(exp(logpdf(Normal(), Float64(x)) - reference(Normal(), Float64(x))))
@@ -136,4 +136,23 @@ end
             @test derivative ≈ expected rtol = eps(T) * (4 + abs2(x))
         end
     end
+    for (f, x) in (
+        (MeasureBase._erf, 0.8),
+        (MeasureBase._erfc, 1.2),
+        (MeasureBase._erfcx, 2.5),
+        (MeasureBase._logerfc, -1.2),
+        (MeasureBase._erfinv, 0.6),
+        (MeasureBase._erfcinv, 1e-25),
+        (transport_to(StdUniform(), Half(StdNormal())), 0.8),
+        (transport_to(Half(StdNormal()), StdUniform()), 0.9),
+    )
+        rev = only(Enzyme.gradient(Enzyme.Reverse, f, x))
+        fwd = only(Enzyme.autodiff(Enzyme.Forward, f, Enzyme.Duplicated(x, 1.0)))
+        @test rev ≈ fwd rtol = 1e-12
+        @test rev ≈ ForwardDiff.derivative(f, x) rtol = 1e-12
+    end
+    rev2 = Enzyme.gradient(Enzyme.Reverse, MeasureBase._erf, -0.3, 1.1)
+    fwd2 = only(Enzyme.autodiff(Enzyme.Forward, MeasureBase._erf, Enzyme.Duplicated(-0.3, 1.0), Enzyme.Duplicated(1.1, 1.0)))
+    @test collect(rev2) ≈ ForwardDiff.gradient(v -> MeasureBase._erf(v[1], v[2]), [-0.3, 1.1]) rtol = 1e-12
+    @test fwd2 ≈ sum(rev2) rtol = 1e-12
 end

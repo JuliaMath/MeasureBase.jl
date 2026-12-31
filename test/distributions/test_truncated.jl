@@ -9,7 +9,7 @@ using Distributions
 using IntervalSets
 using InverseFunctions: inverse
 using StableRNGs: StableRNG
-using SpecialFunctions: erf, erfc
+using ErrorFunctions: erf, erfc
 import ForwardDiff, Zygote, Mooncake
 
 @testset "Stieltjes measure functions of distributions" begin
@@ -46,6 +46,10 @@ end
     m = asmeasure(Normal())
     @test csmf(m, Inf) == 0 && csmf(m, -Inf) == 1
     @test logcsmf(m, Inf) == -Inf && logcsmf(m, -Inf) == 0 && logsmf(m, -Inf) == -Inf && logsmf(m, Inf) == 0
+    @test invlogsmf(m, -Inf) == -Inf && invlogcsmf(m, -Inf) == Inf
+    m0 = asmeasure(Normal(0.3, 0.0))
+    @test smf(m0, 0.3) == 1.0 && smf(m0, 0.2) == 0.0 && csmf(m0, 0.3) == 0.0 && csmf(m0, 0.2) == 1.0
+    @test invsmf(m0, 0.5) == 0.3 && invcsmf(m0, 0.5) == 0.3 && invlogsmf(m0, -2.0) == 0.3 && invlogcsmf(m0, -2.0) == 0.3
     @test csmf(asmeasure(Poisson(2.0)), 2.5) ≈ ccdf(Poisson(2.0), 2)
     @test csmf(3 * m, 9.0) ≈ 3 * ccdf(Normal(), 9.0)
 end

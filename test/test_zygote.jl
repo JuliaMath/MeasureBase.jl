@@ -4,9 +4,10 @@ using Test
 
 import Zygote
 import ForwardDiff
+using ChainRulesTestUtils: test_rrule
 
 using MeasureBase
-using MeasureBase: transport_to, StdUniform, StdNormal, StdExponential, StdLogistic
+using MeasureBase: transport_to, StdUniform, StdNormal, StdExponential, StdLogistic, Half
 using MeasureBase: mintegrate_exp, logdensities
 
 
@@ -24,6 +25,7 @@ _ref_logpdf(::StdLogistic, x) = -abs(x) - 2 * log1p(exp(-abs(x)))
         for (ν, μ, xs) in [
             (StdExponential(), StdNormal(), [-40.0, -8.5, -1.0, -0.0, 0.0, 1.0, 8.5, 9.0, 20.0, 37.0]),
             (StdNormal(), StdExponential(), [1e-20, 1e-5, 0.5, prevfloat(log(2.0)), log(2.0), 1.0, 9.0, 40.0, 700.0, 800.0]),
+            (StdLogistic(), StdNormal(), [-37.0, -9.0, -1.0, -0.7, -0.0, 0.0, 1e-17, 0.7, 1.0, 9.0, 20.0, 37.0]),
             (StdNormal(), StdLogistic(), [-700.0, -40.0, -1.0, -0.0, 0.0, 1.0, 40.0, 700.0]),
         ]
             f = transport_to(ν, μ)
@@ -38,6 +40,34 @@ _ref_logpdf(::StdLogistic, x) = -abs(x) - 2 * log1p(exp(-abs(x)))
         L = [-9.0, 0.0, 9.0, 40.0]
         f = transport_to(StdNormal()^4, StdLogistic()^4)
         @test Zygote.gradient(L -> sum(f(L)), L)[1] ≈ exp.(_ref_logpdf.(StdLogistic(), L) .- _ref_logpdf.(StdNormal(), f(L)))
+
+        # Half(StdNormal()) and ErrorFunctions kernel rules, including 2nd-order ForwardDiff:
+        for (g, x) in (
+            (transport_to(StdUniform(), Half(StdNormal())), 0.8),
+            (transport_to(Half(StdNormal()), StdUniform()), 0.3),
+            (transport_to(Half(StdNormal()), StdUniform()), 0.75),
+            (transport_to(Half(StdNormal()), StdUniform()), 0.99),
+        )
+            @test only(Zygote.gradient(g, x)) ≈ ForwardDiff.derivative(g, x) rtol = 1e-12
+        end
+        for (k, x) in (
+            (MeasureBase._erf, 0.8),
+            (MeasureBase._erfc, 1.2),
+            (MeasureBase._erfcx, 2.5),
+            (MeasureBase._logerfc, -1.2),
+            (MeasureBase._erfinv, 0.6),
+            (MeasureBase._erfcinv, 0.3),
+        )
+            test_rrule(k, x)
+            fd2 = ForwardDiff.derivative(t -> ForwardDiff.derivative(k, t), x)
+            @test fd2 ≈ (ForwardDiff.derivative(k, x + 1e-5) - ForwardDiff.derivative(k, x - 1e-5)) / 2e-5 rtol = 1e-6
+        end
+        test_rrule(MeasureBase._erf, -0.3, 1.1)
+        H = ForwardDiff.hessian(v -> MeasureBase._erf(v[1], v[2]), [-0.3, 1.1])
+        @test H[1, 2] == 0.0 && H[2, 1] == 0.0
+        @test ForwardDiff.derivative(a -> ForwardDiff.derivative(b -> MeasureBase._erf(a, b), 1.1), -0.3) == 0.0
+        @test ForwardDiff.derivative(a -> MeasureBase._erf(a, 1.1), -0.3) ≈ -MeasureBase._erf_deriv(-0.3)
+        @test ForwardDiff.derivative(b -> MeasureBase._erf(-0.3, b), 1.1) ≈ MeasureBase._erf_deriv(1.1)
     end
 
     # The batched kernels must not accumulate into result buffers, which

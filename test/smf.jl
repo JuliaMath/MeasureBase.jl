@@ -1,8 +1,9 @@
 using Distributions: Normal, Logistic, Exponential, Uniform, Poisson, Bernoulli, Cauchy
 using Distributions: pdf, cdf, ccdf, logcdf, logccdf, cquantile, invlogcdf, invlogccdf
 using IntervalSets
-using SpecialFunctions: erfc, erfcinv
+using ErrorFunctions: erfc, erfcinv, logerfc
 using InverseFunctions: inverse
+using Static: static
 
 smf_measures = [
     StdNormal()
@@ -92,10 +93,33 @@ end
     @test logcsmf(Half(StdNormal()), 40.0) ≈ log(2) + logccdf(Normal(), 40.0)
     @test invlogcsmf(Half(StdNormal()), log(2) - 800) ≈ invlogccdf(Normal(), -800.0)
     @test isnan(invlogcsmf(Half(StdNormal()), 0.1))
-    # Conversions between standard measures in the upper tails:
+    # Conversions between standard measures in the upper tails and near zero:
     @test MeasureBase.stdconvert(StdExponential, StdNormal, 13.0f0) ≈ -logccdf(Normal(), 13.0)
     @test MeasureBase.stdconvert(StdNormal, StdExponential, 800.0) ≈ invlogccdf(Normal(), -800.0)
     @test isfinite(MeasureBase.stdconvert(StdExponential, StdNormal, 1e200))
+    @test isfinite(MeasureBase.stdconvert(StdLogistic, StdNormal, 1e200))
+    for z in (1e-300, 1e-17, -1e-17, 1e-12)
+        @test MeasureBase.stdconvert(StdLogistic, StdNormal, z) ≈ sqrt(8 / π) * z rtol = 4 * eps()
+    end
+    for z in (-36.2, -11.8f0, 0.3f0)
+        ref = setprecision(256) do
+            T = typeof(z)
+            T(logerfc(-big(z) / sqrt(big(2))) - log(big(2)))
+        end
+        @test logsmf(StdNormal(), z) ≈ ref rtol = 4 * eps(typeof(z))
+    end
+    # Static, integer and BigFloat inputs through the ErrorFunctions wrappers:
+    @test smf(StdNormal(), static(-Inf)) == 0.0
+    @test smf(StdNormal(), static(0.0)) == 0.5
+    @test MeasureBase._erf(0) == 0.0 && MeasureBase._erf(0, 1) ≈ MeasureBase._erf(0.0, 1.0)
+    @test MeasureBase._erfc(0) == 1.0 && MeasureBase._erfcx(0) == 1.0
+    @test MeasureBase._logerfc(0) == 0.0
+    @test MeasureBase._erfinv(0) == 0.0 && MeasureBase._erfcinv(1) == 0.0
+    @test MeasureBase._erf(big(0.5)) isa BigFloat && MeasureBase._erf(big(0.0), big(0.5)) isa BigFloat
+    @test MeasureBase._erfc(big(0.5)) isa BigFloat && MeasureBase._erfcx(big(0.5)) isa BigFloat
+    @test MeasureBase._logerfc(big(0.5)) isa BigFloat
+    @test MeasureBase._erfinv(big(0.5)) isa BigFloat && MeasureBase._erfcinv(big(0.5)) isa BigFloat
+    @test MeasureBase._exp_x2(Inf, -1) == 0.0 && MeasureBase._erfcx_deriv_safe(Inf, 0.0) == 0.0
 end
 
 @testset "interval masses of measures with atoms" begin
@@ -210,7 +234,8 @@ end
         end
     end
     h = Half(StdNormal())
-    for x in (1e-300, 1e-17, 1e-10, 0.3)
+    for x in (1e-300, 1e-17, 1e-10, 0.3, 2.5)
         @test invsmf(h, smf(h, x)) ≈ x rtol = 4 * eps()
     end
+    @test invsmf(h, 0.0) == 0.0 && isfinite(invsmf(h, 1.0))
 end

@@ -13,7 +13,7 @@ using ChangesOfVariables: with_logabsdet_jacobian
 using Statistics: var
 using DensityInterface: logdensityof
 using LogExpFunctions
-using SpecialFunctions: erfc, erfcinv
+using ErrorFunctions: erfc, erfcinv
 import InverseFunctions: inverse, setinverse
 using IrrationalConstants: invsqrt2, sqrt2
 using IntervalSets

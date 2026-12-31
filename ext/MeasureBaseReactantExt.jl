@@ -4,7 +4,7 @@ module MeasureBaseReactantExt
 
 using Reactant: Reactant, TracedRNumber, TracedRArray, @trace
 using EnzymeCore: ignore_derivatives, within_autodiff
-using SpecialFunctions: loggamma, loggamma1p
+using SpecialFunctions: erf, erfc, erfinv, loggamma, loggamma1p
 import MeasureBase
 using MeasureBase: RealValues, IntegerValues, GenContext
 using IntervalSets: Interval, endpoints, closedendpoints
@@ -232,6 +232,61 @@ function _ppnd16(p, ::Type{T}) where {T<:AbstractFloat}
     x_t = _ratpoly(max(r, T(5)) - T(5), _ppnd16_e, _ppnd16_f, T)
     x_tails = ifelse(r <= T(5), x_m, x_t)
     ifelse(abs(q) <= T(0.425), x_c, ifelse(q < 0, -x_tails, x_tails))
+end
+
+# Traced error functions lower via Reactant's SpecialFunctions overlays
+# (CHLO erf, erfc, erf_inv) and branch-free rational/asymptotic tails:
+const _TracedPlainReal = Union{
+    AbstractFloat,Integer,Rational,AbstractIrrational,
+    MeasureBase.StaticFloat64,MeasureBase.StaticInt,
+}
+
+MeasureBase._erf(x::TracedRNumber{<:Real}) = erf(x)
+MeasureBase._erfc(x::TracedRNumber{<:Real}) = erfc(x)
+MeasureBase._erfcinv(y::TracedRNumber{<:Real}) = -MeasureBase.Φinv(y / 2) * MeasureBase.invsqrt2
+function MeasureBase._erfinv(x::TracedRNumber{<:Real})
+    T = float(MeasureBase.real_numtype(typeof(x)))
+    neg = x < zero(x)
+    ax = ifelse(neg, -x, x)
+    central = ax < T(0.75)
+    xc = ifelse(central, x, zero(x))
+    tail = MeasureBase._erfcinv(one(x) - ifelse(central, T(0.75), ifelse(ax > one(x), one(x), ax)))
+    ifelse(central, erfinv(xc), ifelse(neg, -tail, tail))
+end
+
+function _traced_erf2(a, b)
+    af, bf = promote(float(a), float(b))
+    upper = af + bf > zero(af + bf)
+    lo, hi = ifelse(upper, -bf, af), ifelse(upper, -af, bf)
+    s = oftype(af, MeasureBase.invsqrt2)
+    both_central = (abs(af) <= s) & (abs(bf) <= s)
+    ifelse(both_central, erf(bf) - erf(af), erfc(-hi) - erfc(-lo))
+end
+MeasureBase._erf(a::TracedRNumber{<:Real}, b::TracedRNumber{<:Real}) = _traced_erf2(a, b)
+MeasureBase._erf(a::TracedRNumber{<:Real}, b::_TracedPlainReal) = _traced_erf2(a, b)
+MeasureBase._erf(a::_TracedPlainReal, b::TracedRNumber{<:Real}) = _traced_erf2(a, b)
+
+function MeasureBase._erfcx(x::TracedRNumber{<:Real})
+    T = float(MeasureBase.real_numtype(typeof(x)))
+    x, cut = promote(x, sqrt(-log(floatmin(T))) - one(T))
+    below = x < cut
+    xd = ifelse(below, max(x, -cut), zero(x))
+    y = ifelse(below, cut, x)
+    s = inv(2 * y^2)
+    series = 1 - s * (1 - 3s * (1 - 5s * (1 - 7s * (1 - 9s * (1 - 11s)))))
+    val = ifelse(below, exp(xd^2) * erfc(xd), series / (y * T(MeasureBase.sqrtπ)))
+    ifelse(x < -cut, oftype(val, Inf), val)
+end
+
+function MeasureBase._logerfc(x::TracedRNumber{<:Real})
+    T = float(MeasureBase.real_numtype(typeof(x)))
+    x, cut = promote(x, sqrt(-log(floatmin(T))) - one(T))
+    below_cut = x < cut
+    x_direct = ifelse(below_cut, x, cut)
+    y = ifelse(below_cut, cut, x)
+    s = inv(2 * y^2)
+    series = 1 - s * (1 - 3s * (1 - 5s * (1 - 7s * (1 - 9s * (1 - 11s)))))
+    ifelse(below_cut, log(erfc(x_direct)), log(series) - y^2 - log(y * T(MeasureBase.sqrtπ)))
 end
 
 end # module MeasureBaseReactantExt

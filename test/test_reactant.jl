@@ -218,7 +218,13 @@ _plain(x::Number) = Float64(x)
             @test all(isfinite, Array(z)) && eltype(z) == eltype(p)
         end
         test_traced(x -> transport_to(StdNormal(), StdLogistic()).(x), Float32[-80, -40, -5, 0, 5, 40, 80])
+        test_traced(z -> transport_to(StdLogistic(), StdNormal()).(z), [-20.0, -9.0, -0.7, 0.0, 1e-17, 0.7, 9.0, 20.0])
         test_traced(x -> transport_to(StdNormal(), StdExponential()).(x), Float32[1f-30, 1f-3, 1, 30, 80])
+        test_traced(u -> transport_to(Half(StdNormal()), StdUniform()).(u), [1e-17, 0.3, 0.75, 0.99])
+        test_traced(x -> MeasureBase._erfcx.(x), [-10.0, -0.5, 0.0, 2.0, 30.0])
+        test_traced(x -> MeasureBase._erfinv.(x), [-0.99, -0.3, 0.0, 0.3, 0.99])
+        test_traced(x -> MeasureBase.smf.(Ref(StdNormal()), 0.0, x), [1e-17, 0.3, 2.0])
+        test_traced(a -> MeasureBase.smf.(Ref(StdNormal()), a, 1.0), [-2.0, 0.0, 0.5])
         # Log-space inverse SMFs of StdNormal, also where exp(logp) underflows:
         for lp in (Float32[-1f-7, -0.1, -0.7, -5, -80, -1f4], [-1e-15, -0.1, -0.7, -5.0, -800.0, -1e6])
             test_traced(lp -> MeasureBase.invlogsmf.(Ref(StdNormal()), lp), lp)

@@ -30,6 +30,70 @@ _convert_realtype_pullback(ΔΩ) = NoTangent(), NoTangent(), ΔΩ
 ChainRulesCore.rrule(::typeof(convert_realtype), ::Type{T}, x) where {T} =
     convert_realtype(T, x), _convert_realtype_pullback
 
+# = error functions ==========================================================
+
+using MeasureBase: _erf, _erfc, _erfcx, _logerfc, _erfinv, _erfcinv
+using MeasureBase: _erf_deriv, _erfc_deriv, _erfcx_deriv_safe, _logerfc_deriv, _erfinv_deriv, _erfcinv_deriv
+
+function ChainRulesCore.rrule(::typeof(_erf), x::Real)
+    y = _erf(x)
+    dx = _erf_deriv(x)
+    proj = ProjectTo(x)
+    _erf_pullback(ȳ) = (NoTangent(), proj(dx * unthunk(ȳ)))
+    return y, _erf_pullback
+end
+
+function ChainRulesCore.rrule(::typeof(_erf), x::Real, y::Real)
+    z = _erf(x, y)
+    dx, dy = _erfc_deriv(x), _erf_deriv(y)
+    proj_x, proj_y = ProjectTo(x), ProjectTo(y)
+    function _erf2_pullback(z̄)
+        Δ = unthunk(z̄)
+        return NoTangent(), proj_x(dx * Δ), proj_y(dy * Δ)
+    end
+    return z, _erf2_pullback
+end
+
+function ChainRulesCore.rrule(::typeof(_erfc), x::Real)
+    y = _erfc(x)
+    dx = _erfc_deriv(x)
+    proj = ProjectTo(x)
+    _erfc_pullback(ȳ) = (NoTangent(), proj(dx * unthunk(ȳ)))
+    return y, _erfc_pullback
+end
+
+function ChainRulesCore.rrule(::typeof(_erfcx), x::Real)
+    y = _erfcx(x)
+    dx = _erfcx_deriv_safe(x, y)
+    proj = ProjectTo(x)
+    _erfcx_pullback(ȳ) = (NoTangent(), proj(dx * unthunk(ȳ)))
+    return y, _erfcx_pullback
+end
+
+function ChainRulesCore.rrule(::typeof(_logerfc), x::Real)
+    y = _logerfc(x)
+    dx = _logerfc_deriv(x)
+    proj = ProjectTo(x)
+    _logerfc_pullback(ȳ) = (NoTangent(), proj(dx * unthunk(ȳ)))
+    return y, _logerfc_pullback
+end
+
+function ChainRulesCore.rrule(::typeof(_erfinv), x::Real)
+    y = _erfinv(x)
+    dx = _erfinv_deriv(y)
+    proj = ProjectTo(x)
+    _erfinv_pullback(ȳ) = (NoTangent(), proj(dx * unthunk(ȳ)))
+    return y, _erfinv_pullback
+end
+
+function ChainRulesCore.rrule(::typeof(_erfcinv), x::Real)
+    y = _erfcinv(x)
+    dx = _erfcinv_deriv(y)
+    proj = ProjectTo(x)
+    _erfcinv_pullback(ȳ) = (NoTangent(), proj(dx * unthunk(ȳ)))
+    return y, _erfcinv_pullback
+end
+
 # = collection utils =========================================================
 
 using MeasureBase: _pushfront, _pushback, _rev_cumsum, _exp_cumsum_log
