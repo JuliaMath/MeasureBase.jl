@@ -199,6 +199,8 @@ function Base.show(io::IO, ℒ::Likelihood)
     io = IOContext(io, :compact => true)
     Pretty.pprint(io, ℒ)
 end
+# Likelihoods are functions, which the REPL would show by their type
+Base.show(io::IO, ::MIME"text/plain", ℒ::Likelihood) = show(io, ℒ)
 
 
 @doc raw"""
