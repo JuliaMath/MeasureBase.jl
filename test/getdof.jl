@@ -39,18 +39,18 @@ struct _WeightedBase <: AbstractMeasure end
 MeasureBase.basemeasure(::_WeightedBase) = MeasureBase.weightedmeasure(big(-1.0), MeasureBase.LebesgueBase())
 
 # Counts how often its base measure is computed, which can be expensive (think of `loggamma`)
-struct _CountedBase <: AbstractMeasure
+struct _CountedWeight <: AbstractMeasure
     n::Base.RefValue{Int}
 end
-function MeasureBase.basemeasure(μ::_CountedBase)
+function MeasureBase.basemeasure(μ::_CountedWeight)
     μ.n[] += 1
     return MeasureBase.weightedmeasure(-1.0, MeasureBase.LebesgueBase())
 end
-MeasureBase.logdensity_def(::_CountedBase, x) = -abs(x)
-MeasureBase.insupportof(::_CountedBase, x) = true
+MeasureBase.logdensity_def(::_CountedWeight, x) = -abs(x)
+MeasureBase.insupportof(::_CountedWeight, x) = true
 
 @testset "base measures are only computed once" begin
-    μ = _CountedBase(Ref(0))
+    μ = _CountedWeight(Ref(0))
     count_of(f) = (μ.n[] = 0; f(); μ.n[])
     @test count_of(() -> logdensityof(μ, 0.3)) == 1
     @test count_of(() -> logdensityof(MeasureBase.weightedmeasure(0.5, μ), 0.3)) == 1
