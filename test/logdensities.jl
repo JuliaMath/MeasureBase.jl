@@ -364,3 +364,14 @@ using ArraysOfArrays: flatview
     @test only(Zygote.gradient(z -> sum(flatview(f(z))), Z[:, 1])) ≈ ones(4)
     @test ForwardDiff.gradient(θ -> sum(transport_to(productmeasure([mvn(θ), mvn(θ)]), StdNormal()^4)(Z[:, 1]) |> flatview), [0.5, 0.3]) ≈ [2.0, 2.0]
 end
+
+_sum_scores(μ, xs) = sum(x -> logdensityof(μ, x), xs)
+@testset "scalar densities of superpositions don't allocate" begin
+    n = StdNormal()
+    xs = [-0.5, 0.0, 0.3]
+    for μ in (superpose(weightedmeasure(log(0.3), n), weightedmeasure(log(0.7), n)), superpose(weightedmeasure(log(0.2), Dirac(0.0)), weightedmeasure(log(0.8), n)))
+        _sum_scores(μ, xs)
+        @test (@allocated _sum_scores(μ, xs)) == 0
+    end
+    @test_throws ArgumentError logdensityof(n^2, 0.3)
+end
