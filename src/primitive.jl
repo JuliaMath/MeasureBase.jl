@@ -25,7 +25,3 @@ insupportof(::PrimitiveMeasure, x) = true
 logdensity_def(::PrimitiveMeasure, x) = zero(_logd_numtype(x))
 
 logdensity_rel_def(μ::M, ν::M, x) where {M<:PrimitiveMeasure} = zero(_logd_numtype(x))
-
-function Pretty.quoteof(μ::M) where {M<:PrimitiveMeasure}
-    :($M())
-end

@@ -137,9 +137,11 @@ Base.isequal(a::AsMeasure, b::AsMeasure) = isequal(a.obj, b.obj)
 Base.hash(a::AsMeasure, h::UInt) = hash(a.obj, hash(:AsMeasure, h))
 Base.isapprox(a::AsMeasure, b::AsMeasure; kwargs...) = isapprox(a.obj, b.obj; kwargs...)
 
-function Pretty.quoteof(d::M) where {M<:AbstractMeasure}
-    the_names = fieldnames(typeof(d))
-    :($M($([getfield(d, n) for n in the_names]...)))
+# By default, a measure prints as a call of its constructor. Fields go in as they are, so that each of
+# them prints in its own way.
+function Pretty.quoteof(d::AbstractMeasure)
+    fields = [getfield(d, n) for n in fieldnames(typeof(d))]
+    :($(nameof(typeof(d)))($(fields...)))
 end
 
 @inline DensityKind(::AbstractMeasure) = HasDensity()
