@@ -133,6 +133,10 @@ invlogcsmf(μ::AbstractWeightedMeasure, logp) = invlogcsmf(basemeasure(μ), logp
 @inline _shifted_logsmf(logw, logF) = logw + logF
 @inline _shifted_logsmf(logw, logF::NoSMF) = logF
 
+# Weights don't change the variates. The generic method would get here too, but recursion through
+# a measure, its weighted base measure and so on makes Julia give up on inferring the type:
+@propagate_inbounds checked_arg(μ::AbstractWeightedMeasure, x) = checked_arg(basemeasure(μ), x)
+
 # Weighted measures transport like their base:
 @inline _unweighted(μ::AbstractWeightedMeasure) = _unweighted(basemeasure(μ))
 @inline _transport_base(μ::AbstractWeightedMeasure, x) = basemeasure(μ)
