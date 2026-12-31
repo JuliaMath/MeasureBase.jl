@@ -33,6 +33,18 @@ using Static: static
     @test @inferred(getdof((StdExponential()^3)^(static(0), static(0)))) === static(0)
 end
 
+# A measure with a weighted base measure, like most normalized laws. The weight type is unusual,
+# because inference also succeeds if it has seen the same base measure before.
+struct _WeightedBase <: AbstractMeasure end
+MeasureBase.basemeasure(::_WeightedBase) = MeasureBase.weightedmeasure(big(-1.0), MeasureBase.LebesgueBase())
+
+@testset "checked_arg of weighted measures is type stable" begin
+    for μ in (MeasureBase.WeightedMeasure(0.5, _WeightedBase()), MeasureBase.normalize(MeasureBase.WeightedMeasure(0.5f0, _WeightedBase())))
+        @test @inferred(checked_arg(μ, 0.3)) === 0.3
+        @test_throws ArgumentError checked_arg(μ, [0.3])
+    end
+end
+
 @testset "fast_dof" begin
     using MeasureBase: fast_dof, NoFastDOF, NoDOF, StdNormal, Lebesgue, Dirac, Counting
     using MeasureBase: weightedmeasure, productmeasure, mbind, mcombine, transport_to, batched_rand_impl, GenContext
