@@ -90,6 +90,42 @@ import Distributions
         @test length.(x) == [1, 2]
     end
 
+    # The base measure of a lazy product has a new function type each time, so these only end if a product of root
+    # measures is its own base measure. Without that, they hang.
+    @testset "root measures of lazy products of point masses" begin
+        spike(x) = superpose(weightedmeasure(log(0.5), StdNormal()), weightedmeasure(log(0.5), Dirac(x)))
+        lazy(f, xs) = (ProductMeasure(f(x) for x in xs), ProductMeasure(MeasureBase.MappedArrays.mappedarray(f, xs)))
+        factors(ρ) = collect(marginals(ρ))
+        factors(ρ::Dirac) = Dirac.(ρ.x)   # an array of point masses gives a single one
+        xs = [0.0, 1.5]
+        for f in (Dirac, spike), μ in lazy(f, xs)
+            ρ = rootmeasure(μ)
+            @test factors(ρ) == rootmeasure.(f.(xs))
+            @test basemeasure(ρ) === ρ
+            @test rootmeasure(ρ) === ρ
+            @test basemeasure_depth(ρ) == 0
+            @test logdensityof(μ, xs) ≈ sum(x -> logdensityof(f(x), x), xs)
+            @test logdensity_rel(μ, ρ, xs) ≈ logdensityof(μ, xs)
+        end
+        @test @inferred(rootmeasure(ProductMeasure(Dirac(x) for x in xs))) isa ProductMeasure
+
+        # The compiler can't tell what the factors are
+        unknown = Ref{Any}(Dirac)
+        for μ in lazy(x -> unknown[](x), xs)
+            @test factors(rootmeasure(μ)) == Dirac.(xs)
+        end
+        # They need different numbers of steps
+        for μ in lazy(x -> x == 0 ? Dirac(x) : weightedmeasure(x, StdNormal()), xs)
+            @test factors(rootmeasure(μ)) == [Dirac(0.0), MeasureBase.LebesgueBase()]
+        end
+        # No factors
+        @test isempty(factors(rootmeasure(ProductMeasure(unknown[](x) for x in Float64[]))))
+        # Equal roots still give a power
+        for μ in lazy(x -> weightedmeasure(x, StdNormal()), xs)
+            @test rootmeasure(μ) == MeasureBase.LebesgueBase()^2
+        end
+    end
+
     @testset "device arrays" begin
         JLArrays.allowscalar(false)
         p = productmeasure((StdUniform(), StdNormal()^2))^2
