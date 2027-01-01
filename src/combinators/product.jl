@@ -310,15 +310,23 @@ end
 
 function basemeasure(μ::ProductMeasure{Base.Generator{I,F}}) where {I,F}
     mar = marginals(μ)
-    T = Core.Compiler.return_type(mar.f, Tuple{eltype(mar.iter)})
-    B = Core.Compiler.return_type(basemeasure, Tuple{T})
-    _basemeasure(μ, B, static(Base.issingletontype(B)))
+    _lazy_basemeasure(μ, Core.Compiler.return_type(mar.f, Tuple{eltype(mar.iter)}))
 end
 
-function basemeasure(μ::ProductMeasure{A}) where {T,A<:AbstractMappedArray{T}}
+basemeasure(μ::ProductMeasure{A}) where {T,A<:AbstractMappedArray{T}} = _lazy_basemeasure(μ, T)
+
+# The base measure of a lazy product maps its marginals once more, so its type differs each time. To get to a root
+# measure, this has to stop when the marginals are root measures.
+@inline function _lazy_basemeasure(μ::ProductMeasure, ::Type{T}) where {T}
     B = Core.Compiler.return_type(basemeasure, Tuple{T})
-    _basemeasure(μ, B, static(Base.issingletontype(B)))
+    Base.issingletontype(B) && return _basemeasure(μ, B, static(true))
+    _all_roots(μ, Core.Compiler.return_type(basemeasure_depth, Tuple{T})) && return productmeasure(marginals(μ))
+    return _basemeasure(μ, B, static(false))
 end
+
+# If the type of a marginal doesn't tell its depth, look at each one
+@inline _all_roots(::ProductMeasure, ::Type{<:StaticInteger{N}}) where {N} = N == 0
+_all_roots(μ::ProductMeasure, ::Type) = all(m -> basemeasure_depth(m) == 0, marginals(μ))
 
 function _basemeasure(μ::ProductMeasure, ::Type{B}, ::True) where {B}
     return instance(B)^axes(marginals(μ))
