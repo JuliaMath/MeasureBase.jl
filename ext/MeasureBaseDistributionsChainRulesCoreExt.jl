@@ -5,7 +5,7 @@ module MeasureBaseDistributionsChainRulesCoreExt
 using MeasureBase
 import Distributions
 import ChainRulesCore
-using ChainRulesCore: NoTangent, ProjectTo, unthunk
+using ChainRulesCore: NoTangent, ProjectTo, Tangent, unthunk
 
 using MeasureBase: _dist_params_numtype
 using Distributions: Distribution
@@ -94,6 +94,40 @@ function ChainRulesCore.rrule(::typeof(_beta_quantile_pair), α::Real, β::Real,
         )
     end
     return (x, y), _beta_quantile_pullback
+end
+
+# Forward mode, with the same partial derivatives. The tangents are typed as
+# a tuple to keep the methods apart from `frule(::RuleConfig, args...)`:
+
+function ChainRulesCore.frule((_, Δα, Δx)::Tuple, ::typeof(_gamma_cdf), α::Real, x::Real)
+    return _gamma_cdf(α, x), _gamma_cdf_dshape(α, x) * Δα + exp(_gamma_logpdf(α, x)) * Δx
+end
+function ChainRulesCore.frule((_, Δα, Δx)::Tuple, ::typeof(_gamma_ccdf), α::Real, x::Real)
+    return _gamma_ccdf(α, x), -(_gamma_cdf_dshape(α, x) * Δα + exp(_gamma_logpdf(α, x)) * Δx)
+end
+function ChainRulesCore.frule((_, Δα, Δp)::Tuple, ::typeof(_gamma_quantile), α::Real, p::Real)
+    x = _gamma_quantile(α, p)
+    return x, exp(-_gamma_logpdf(α, x)) * (Δp - _gamma_cdf_dshape(α, x) * Δα)
+end
+function ChainRulesCore.frule((_, Δα, Δq)::Tuple, ::typeof(_gamma_cquantile), α::Real, q::Real)
+    x = _gamma_cquantile(α, q)
+    return x, -exp(-_gamma_logpdf(α, x)) * (Δq + _gamma_cdf_dshape(α, x) * Δα)
+end
+function ChainRulesCore.frule(Δargs::Tuple, ::typeof(_beta_cdf), α::Real, β::Real, x::Real)
+    pq, Δpq = ChainRulesCore.frule(Δargs, _beta_cdf_pair, α, β, x)
+    return first(pq), first(Δpq)
+end
+function ChainRulesCore.frule((_, Δα, Δβ, Δx)::Tuple, ::typeof(_beta_cdf_pair), α::Real, β::Real, x::Real)
+    pq = _beta_cdf_pair(α, β, x)
+    dy_dα, dy_dβ = _beta_cdf_dshape(α, β, x)
+    Δp = dy_dα * Δα + dy_dβ * Δβ + exp(_beta_logpdf(α, β, x)) * Δx
+    return pq, Tangent{typeof(pq)}(Δp, -Δp)
+end
+function ChainRulesCore.frule((_, Δα, Δβ, Δp)::Tuple, ::typeof(_beta_quantile_pair), α::Real, β::Real, p::Real)
+    xy = _beta_quantile_pair(α, β, p)
+    dI_dα, dI_dβ = _beta_cdf_dshape(α, β, xy...)
+    Δx = exp(-_beta_logpdf(α, β, xy...)) * (Δp - dI_dα * Δα - dI_dβ * Δβ)
+    return xy, Tangent{typeof(xy)}(Δx, -Δx)
 end
 
 function ChainRulesCore.rrule(::typeof(_dist_params_numtype), d::Distribution)
