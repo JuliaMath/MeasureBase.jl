@@ -98,6 +98,9 @@ Relative to it, the superposition has the density
 the sum of the component densities for components with equal roots, the
 weight of an atom at the atom for a point mass added to a continuous
 measure.
+
+If all components have a Stieltjes measure function (see [`smf`](@ref)), so
+does the superposition, their sum. It has no inverse.
 """
 struct SuperpositionMeasure{C} <: AbstractSuperpositionMeasure
     components::C
@@ -109,6 +112,27 @@ Adapt.adapt_structure(to, μ::SuperpositionMeasure) = SuperpositionMeasure(map(c
 Adapt.adapt_structure(to, J::MeasureJoin) = MeasureJoin(map(r -> Adapt.adapt(to, r), J.roots))
 
 massof(m::SuperpositionMeasure) = sum(_float_cardinality ∘ massof, m.components)
+
+# The masses of the components add up
+smf(μ::SuperpositionMeasure, x) = _superpose_smf(+, c -> smf(c, x), μ)
+smf(μ::SuperpositionMeasure, a, x) = _superpose_smf(+, c -> smf(c, a, x), μ)
+csmf(μ::SuperpositionMeasure, x) = _superpose_smf(+, c -> csmf(c, x), μ)
+logsmf(μ::SuperpositionMeasure, x) = _superpose_smf(logaddexp, c -> logsmf(c, x), μ)
+logcsmf(μ::SuperpositionMeasure, x) = _superpose_smf(logaddexp, c -> logcsmf(c, x), μ)
+
+# Reducing the mapped tuple is type stable, also for different types of components
+@inline _superpose_smf(op::O, f::F, μ) where {O,F} = _reduce_smf(_SMFReduction(op), f, values(μ.components))
+@inline _reduce_smf(op::O, f::F, cs::Tuple) where {O,F} = reduce(op, map(f, cs))
+@inline _reduce_smf(op::O, f::F, cs::AbstractArray) where {O,F} = mapreduce(f, op, cs)
+
+# `op`, unless a component has no Stieltjes measure function
+struct _SMFReduction{O}
+    op::O
+end
+@inline (r::_SMFReduction)(F, G) = r.op(F, G)
+@inline (::_SMFReduction)(::NoSMF, G) = NoSMF()
+@inline (::_SMFReduction)(F, ::NoSMF) = NoSMF()
+@inline (::_SMFReduction)(::NoSMF, ::NoSMF) = NoSMF()
 
 function Pretty.tile(d::SuperpositionMeasure)
     result = Pretty.literal("SuperpositionMeasure(")

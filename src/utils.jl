@@ -32,19 +32,7 @@ It's sometimes important to be able to find the fix point of a measure under
 `basemeasure`. That is, to start with some measure and apply `basemeasure`
 repeatedly until there's no change. That's what this does.
 """
-@inline function rootmeasure(μ)
-    n = basemeasure_depth(μ)
-    _rootmeasure(μ, static(n))
-end
-
-@generated function _rootmeasure(μ, ::StaticInteger{n}) where {n}
-    q = quote end
-    foreach(1:n) do _
-        push!(q.args, :(μ = basemeasure(μ)))
-    end
-    push!(q.args, :(return μ))
-    return q
-end
+@inline rootmeasure(μ) = last(basemeasure_sequence(μ))
 
 function instance(::Type{T}) where {T}
     return getfield(T, :instance)::T
@@ -81,7 +69,17 @@ end
 Construct the longest `Tuple` starting with `m` having each term as the base
 measure of the previous term, and with no repeated entries.
 """
-@inline basemeasure_sequence(μ) = _basemeasure_sequence(μ, basemeasure_depth(μ))
+@inline function basemeasure_sequence(b_1)
+    # Base measures can be expensive (think of a weight like `loggamma`), so each is computed only once.
+    # The depth is needed only if a type repeats. Unrolled, because inference limits recursions.
+    Base.Cartesian.@nexprs 8 i -> begin
+        b_{i + 1} = basemeasure(b_i)
+        if b_{i + 1} isa typeof(b_i)
+            return (Base.Cartesian.@ntuple(i - 1, j -> b_j)..., _basemeasure_sequence(b_i, basemeasure_depth(b_i))...)
+        end
+    end
+    return (Base.Cartesian.@ntuple(8, j -> b_j)..., basemeasure_sequence(b_9)...)
+end
 @generated function _basemeasure_sequence(μ, ::StaticInteger{N}) where {N}
     quote
         b_1 = μ
@@ -113,7 +111,9 @@ fcomp(f, ::typeof(identity)) = f
 fcomp(::typeof(identity), ::typeof(identity)) = identity
 
 isneginf(x) = isinf(x) & (x < zero(x))
+isneginf(x::StaticFloat64) = isneginf(dynamic(x))
 isposinf(x) = isinf(x) & (x > zero(x))
+isposinf(x::StaticFloat64) = isposinf(dynamic(x))
 
 # `cond ? f_true() : f_false()` for plain booleans, so the value not selected
 # is never computed. Other conditions (traced or on devices) select

@@ -35,4 +35,13 @@ import Distributions
     @test logdensity_rel(n + z, n, 0.0) == 0
     @test logdensity_rel(n, z + n, 0.0) == 0
     @test logdensity_rel(weightedmeasure(-1_000.0, μ₀), n, 0.0) == Inf
+
+    # Sums of equal measures have static log-weights:
+    @test (n + n).logweight isa MeasureBase.StaticFloat64
+    @test massof(n + n) ≈ 2
+    @test massof(weightedmeasure(MeasureBase.static(0.5), n)) ≈ exp(0.5)
+    @test massof(weightedmeasure(MeasureBase.static(-Inf), n)) == 0
+    doubled = n + n + MeasureBase.StdExponential()
+    @test massof(doubled) ≈ 3
+    @test rand(MersenneTwister(123), doubled) isa Float64
 end

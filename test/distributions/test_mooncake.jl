@@ -6,7 +6,7 @@ using Random, LinearAlgebra
 using Distributions
 import Mooncake
 import ForwardDiff
-using ChainRulesTestUtils: test_rrule
+using ChainRulesTestUtils: test_frule, test_rrule
 
 using MeasureBase
 using MeasureBase: transport_to, transport_def, asmeasure
@@ -15,6 +15,15 @@ using MeasureBase: StdUniform, StdNormal
 _mooncake_gradient(f, x) = Mooncake.value_and_gradient!!(
     Mooncake.prepare_gradient_cache(f, x), f, x
 )[2][2]
+
+function _mooncake_forward_gradient(f, x::AbstractVector)
+    cache = Mooncake.prepare_derivative_cache(f, x)
+    map(eachindex(x)) do i
+        dx = zero(x)
+        dx[i] = 1
+        Mooncake.value_and_derivative!!(cache, (f, Mooncake.zero_tangent(f)), (x, dx))[2]
+    end
+end
 
 _test_gradient(f, x::Real) = @test _mooncake_gradient(f, x) ≈ ForwardDiff.derivative(f, x)
 _test_gradient(f, x::AbstractVector) = @test _mooncake_gradient(f, x) ≈ ForwardDiff.gradient(f, x)
@@ -55,7 +64,7 @@ _test_gradient(f, x::AbstractVector) = @test _mooncake_gradient(f, x) ≈ Forwar
 
     @testset "incomplete gamma and beta function rules" begin
         # Against finite differences, with respect to all arguments (the
-        # rules are reverse-mode rules imported from ChainRules):
+        # rules are imported from ChainRules):
         rng = Random.Xoshiro(468128163)
         for (f, args) in [
             (MeasureBase._gamma_cdf, (2.5, 1.3)),
@@ -66,8 +75,24 @@ _test_gradient(f, x::AbstractVector) = @test _mooncake_gradient(f, x) ≈ Forwar
             (MeasureBase._beta_cdf_pair, (2.0, 3.0, 0.3)),
             (MeasureBase._beta_quantile_pair, (0.6, 30.0, 0.8)),
         ]
-            Mooncake.TestUtils.test_rule(rng, f, args...; is_primitive = true, mode = Mooncake.ReverseMode)
+            Mooncake.TestUtils.test_rule(rng, f, args...; is_primitive = true)
+            test_frule(f, args...)
             test_rrule(f, args...)
+        end
+    end
+
+    @testset "forward mode" begin
+        # With respect to the shape parameters and the variate, also where
+        # the primal code takes closed forms that don't carry the
+        # derivatives: at a shape of one and at the median of a symmetric
+        # Beta distribution.
+        for f in (
+                p -> transport_to(StdUniform(), asmeasure(Beta(p[1], p[2])))(p[3]),
+                p -> transport_to(asmeasure(Beta(p[1], p[2])), StdUniform())(p[3]),
+                p -> transport_to(StdUniform(), asmeasure(Gamma(p[1], p[2])))(p[3]),
+                p -> transport_to(asmeasure(Gamma(p[1], p[2])), StdUniform())(p[3]),
+            ), p in ([0.5, 1.0, 0.3], [1.0, 0.5, 0.3], [1.0, 1.0, 0.3], [2.0, 2.0, 0.5], [2.0, 3.0, 0.3])
+            @test _mooncake_forward_gradient(f, p) ≈ ForwardDiff.gradient(f, p)
         end
     end
 
