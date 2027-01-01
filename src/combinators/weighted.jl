@@ -48,6 +48,10 @@ end
 # A zero weight gives zero densities, also where the base density is
 # infinite:
 @inline _add_logweight(ℓ_w, ℓ) = (y = ℓ_w + ℓ; ifelse(isneginf(ℓ_w), oftype(y, ℓ_w), y))
+@inline _add_logweight(ℓ_w::StaticFloat64, ℓ) =
+    isneginf(ℓ_w) ?
+        (ℓ isa StaticFloat64 ? static(-Inf) : oftype(dynamic(ℓ_w) + ℓ, -Inf)) :
+        ℓ_w + ℓ
 @inline _lazy_add_logweight(ℓ_w, ℓ::Number) = _add_logweight(ℓ_w, ℓ)
 @inline _lazy_add_logweight(ℓ_w, ℓ) = Broadcast.instantiate(Broadcast.broadcasted(_add_logweight, ℓ_w, ℓ))
 @inline function batched_logdensity_def(d::AbstractWeightedMeasure, X)
@@ -79,6 +83,8 @@ end
 @inline mspace_ndims(::Type{<:WeightedMeasure{<:Any,M}}) where {M} = mspace_ndims(M)
 @inline stream_ndims(::Type{<:WeightedMeasure{<:Any,M}}) where {M} = stream_ndims(M)
 @inline fixed_stream_size(::Type{<:WeightedMeasure{<:Any,M}}) where {M} = fixed_stream_size(M)
+@inline _ref_descriptor(::Type{<:WeightedMeasure{<:Any,M}}) where {M} = _type_ref_summary(M)
+@inline _root_insupport(μ::WeightedMeasure, x) = _root_insupport(μ.base, x)
 
 function massof(w::WeightedMeasure)
     m = massof(w.base)

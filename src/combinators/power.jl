@@ -79,8 +79,14 @@ marginals(d::PowerMeasure) = maybestatic_fill(d.parent, d.axes)
 
 @inline mspace_elsize(μ::PowerMeasure) = pwr_size(μ)
 @inline mspace_flatsize(μ::PowerMeasure) = _cat_sizes(mspace_flatsize(pwr_base(μ)), pwr_size(μ))
-@inline function mspace_flatsize(::Type{<:PowerMeasure{M,A}}) where {M,A<:Tuple{Vararg{StaticOneToLike}}}
-    _cat_sizes(mspace_flatsize(M), axes2size(A))
+@inline function mspace_flatsize(
+    ::Type{MU},
+) where {M,A<:Tuple{Vararg{StaticOneToLike}},MU<:PowerMeasure{M,A}}
+    if isconcretetype(A)
+        _cat_sizes(mspace_flatsize(M), axes2size(A))
+    else
+        NoMSpaceElementSize{MU}()
+    end
 end
 
 function Base.:^(μ::AbstractMeasure, dims::Tuple{Vararg{AbstractArray,N}}) where {N}
@@ -121,6 +127,20 @@ end
 @inline function _equal_roots(μ::PowerMeasure, ν::PowerMeasure)
     pwr_size(μ) == pwr_size(ν) && _equal_roots(pwr_base(μ), pwr_base(ν))
 end
+
+@inline _ref_descriptor(::Type{<:PowerMeasure{M,A}}) where {M,A<:Tuple} =
+    _pwr_type_ref(M, A)
+@generated function _pwr_type_ref(::Type{M}, ::Type{A}) where {M,A<:Tuple}
+    (A isa DataType && !any(Base.isvarargtype, A.parameters)) || return :(_UnknownRef())
+    :(_pwr_ref_desc(_type_ref_summary($M), $A))
+end
+@inline _pwr_ref_desc(::Any, ::Type) = _UnknownRef()
+@inline _pwr_ref_desc(::_UnitCountingRef{K}, ::Type{A}) where {K,A} =
+    _UnitCountingRef{K + fieldcount(A)}()
+@inline _pwr_ref_desc(::_UnitLebesgueRef{K,B}, ::Type{A}) where {K,B,A} =
+    _UnitLebesgueRef{K + fieldcount(A),B && Bool(tuple_type_all(_nonempty_axis_type, A))}()
+@inline _nonempty_axis_type(::Type{T}) where {T} =
+    T <: StaticOneToLike && typeintersect(T, StaticOneToLike{0}) === Union{}
 
 # The factors of equally shaped powers relate through their own base
 # measures. Flat numeric variates have the same factors as nested variates.

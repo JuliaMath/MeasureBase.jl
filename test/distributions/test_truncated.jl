@@ -10,7 +10,13 @@ using IntervalSets
 using InverseFunctions: inverse
 using StableRNGs: StableRNG
 using SpecialFunctions: erf, erfc
-import ForwardDiff, Zygote, Mooncake
+import Pkg
+import ForwardDiff, Zygote
+@isdefined(TEST_MOONCAKE) ||
+    (const TEST_MOONCAKE = haskey(Pkg.project().dependencies, "Mooncake"))
+@static if TEST_MOONCAKE
+    import Mooncake
+end
 
 @testset "Stieltjes measure functions of distributions" begin
     for d in [Normal(0.3, 1.7), Gamma(2.0, 1.5), Beta(2.0, 3.0), Weibull(0.7, 1.3)]
@@ -201,7 +207,10 @@ end
 end
 
 @testset "reverse-mode derivatives of truncations with infinite ends" begin
-    mooncake_derivative(f, x) = Mooncake.value_and_gradient!!(Mooncake.prepare_gradient_cache(f, x), f, x)[2][2]
+    @static if TEST_MOONCAKE
+        mooncake_derivative(f, x) =
+            Mooncake.value_and_gradient!!(Mooncake.prepare_gradient_cache(f, x), f, x)[2][2]
+    end
     ℓ(d, a, b, x) = logdensityof(normalize(truncate(asmeasure(d), a .. b)), x)
     for f in [
         σ -> ℓ(Normal(0.2, σ), 0.0, Inf, 0.5), σ -> ℓ(Normal(0.2, σ), -Inf, 0.0, -0.5),
@@ -212,10 +221,15 @@ end
     ]
         ∂f_ref = (f(1.3 + 1e-6) - f(1.3 - 1e-6)) / 2e-6
         @test only(Zygote.gradient(f, 1.3)) ≈ ∂f_ref rtol = 1e-6
-        @test mooncake_derivative(f, 1.3) ≈ ∂f_ref rtol = 1e-6
+        @static if TEST_MOONCAKE
+            @test mooncake_derivative(f, 1.3) ≈ ∂f_ref rtol = 1e-6
+        end
     end
     g = σ -> smf(asmeasure(Normal(0.2, σ)), Inf) + csmf(asmeasure(Normal(0.2, σ)), -Inf) + logsmf(asmeasure(Normal(0.2, σ)), Inf)
-    @test only(Zygote.gradient(g, 1.3)) == 0 && mooncake_derivative(g, 1.3) == 0
+    @test only(Zygote.gradient(g, 1.3)) == 0
+    @static if TEST_MOONCAKE
+        @test mooncake_derivative(g, 1.3) == 0
+    end
 end
 
 @testset "derivatives of truncated gamma and beta distributions" begin
@@ -228,7 +242,10 @@ end
     @test ForwardDiff.derivative(transport_to(truncate(asmeasure(Beta(2.0, 3.0)), 0.1 .. 0.8), StdUniform()), 0.4) ≈ 0.5179695278
 
     # With respect to the shapes, against central differences:
-    mooncake_derivative(f, x) = Mooncake.value_and_gradient!!(Mooncake.prepare_gradient_cache(f, x), f, x)[2][2]
+    @static if TEST_MOONCAKE
+        mooncake_derivative(f, x) =
+            Mooncake.value_and_gradient!!(Mooncake.prepare_gradient_cache(f, x), f, x)[2][2]
+    end
     for (f, x, backends) in [
         (α -> massof(truncate(asmeasure(Gamma(α, 1.5)), 1.0 .. 4.0)), 2.0, (:ForwardDiff,)),
         (α -> massof(truncate(asmeasure(Gamma(α, 1.5)), 40.0 .. Inf)), 2.0, (:ForwardDiff, :Zygote, :Mooncake)),
@@ -239,7 +256,9 @@ end
         ∂f_ref = (f(x + 1e-6) - f(x - 1e-6)) / 2e-6
         :ForwardDiff in backends && @test ForwardDiff.derivative(f, x) ≈ ∂f_ref rtol = 1e-6
         :Zygote in backends && @test only(Zygote.gradient(f, x)) ≈ ∂f_ref rtol = 1e-6
-        :Mooncake in backends && @test mooncake_derivative(f, x) ≈ ∂f_ref rtol = 1e-6
+        @static if TEST_MOONCAKE
+            :Mooncake in backends && @test mooncake_derivative(f, x) ≈ ∂f_ref rtol = 1e-6
+        end
     end
 end
 

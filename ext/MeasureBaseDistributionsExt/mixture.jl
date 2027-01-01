@@ -5,7 +5,23 @@
 function MeasureBase.AbstractMeasure(d::Distributions.AbstractMixtureModel)
     superpose(map((w, c) -> w * asmeasure(c), Distributions.probs(d), Distributions.components(d)))
 end
-MeasureBase.AbstractMeasure(d::Distributions.AbstractMixtureModel{Univariate,Continuous}) = AsMeasure{typeof(d)}(d)
+function MeasureBase.AbstractMeasure(
+    d::Distributions.AbstractMixtureModel{Univariate,Continuous},
+)
+    if any(_has_atoms_dist, Distributions.components(d))
+        ws, cs = Distributions.probs(d), Distributions.components(d)
+        return superpose(map((w, c) -> w * asmeasure(c), ws, cs))
+    end
+    AsMeasure{typeof(d)}(d)
+end
+
+_has_atoms_dist(::Any) = false
+_has_atoms_dist(::Distributions.DiscreteDistribution) = true
+_has_atoms_dist(::Union{Distributions.Censored,Distributions.Dirac}) = true
+_has_atoms_dist(d::Distributions.Truncated) = _has_atoms_dist(d.untruncated)
+_has_atoms_dist(d::Distributions.AffineDistribution) = _has_atoms_dist(d.ρ)
+_has_atoms_dist(d::Distributions.AbstractMixtureModel) =
+    any(_has_atoms_dist, Distributions.components(d))
 
 
 # The tails of continuous univariate mixtures are sums over the tails of

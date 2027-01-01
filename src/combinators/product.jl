@@ -115,6 +115,10 @@ struct ProductMeasure{M} <: AbstractProductMeasure
     marginals::M
 end
 
+function basemeasure(d::ProductMeasure{<:NamedTuple{names}}) where {names}
+    productmeasure(NamedTuple{names}(map(basemeasure, values(marginals(d)))))
+end
+
 # Each base step advances all the factors together.
 @inline function _same_type_base_depth(μ::ProductMeasure, b)
     ms = marginals(μ)
@@ -179,10 +183,23 @@ end
 # Relative densities between products evaluate marginal-wise. Support
 # checks happen at the logdensity_rel level for the whole products, so the
 # unsafe marginal evaluation suffices here:
-@inline _relative_support(μ::ProductMeasure{<:Tuple}, x) =
-    mapreduce(_relative_support, &, marginals(μ), _product_variate(μ, x))
-@inline _relative_support(μ::ProductMeasure{<:NamedTuple}, x) =
-    mapreduce(_relative_support, &, values(marginals(μ)), _named_values(μ, x))
+@inline function _relative_support(μ::ProductMeasure{<:Tuple}, x)
+    xs = _product_variate(μ, x)
+    _check_marginal_count(marginals(μ), xs)
+    reduce(&, map(_relative_support, marginals(μ), xs); init = true)
+end
+@inline _relative_support(μ::ProductMeasure{<:NamedTuple}, x) = reduce(
+    &,
+    map(_relative_support, values(marginals(μ)), _named_values(μ, x));
+    init = true,
+)
+@inline function _root_insupport(μ::ProductMeasure{<:Tuple}, x)
+    xs = _product_variate(μ, x)
+    _check_marginal_count(marginals(μ), xs)
+    reduce(&, map(_root_insupport, marginals(μ), xs); init = true)
+end
+@inline _root_insupport(μ::ProductMeasure{<:NamedTuple}, x) =
+    reduce(&, map(_root_insupport, values(marginals(μ)), _named_values(μ, x)); init = true)
 @inline _relative_support(μ::ProductMeasure{<:AbstractArray}, x::AbstractArray) =
     all(broadcast(_relative_support, marginals(μ), x))
 @inline function _relative_support(μ::ProductMeasure{<:AbstractArray{M}}, x::AbstractArray{<:Number}) where {M}
@@ -211,25 +228,161 @@ end
     ν::ProductMeasure{<:Tuple},
     x,
 )
-    sum(map(unsafe_logdensity_rel, marginals(μ), marginals(ν), _product_variate(μ, x)))
+    xs, z = _product_variate(μ, x), zero(_logd_numtype(x))
+    sum(map(unsafe_logdensity_rel, marginals(μ), marginals(ν), xs); init = z)
 end
 
 # Products of root measures are roots of the common kind of their marginals
 # (see `_root_kind`), other roots if the kinds differ. Their densities
 # relative to Lebesgue measure add up over the marginals:
 @inline _root_kind(μ::ProductMeasure) = _common_root_kind(values(marginals(μ)))
-@inline _common_root_kind(mar) = isempty(mar) ? _OtherRoot() : mapreduce(_root_kind, _join_root_kinds, mar)
+@inline _common_root_kind(mar) =
+    isempty(mar) ? _AtomicRoot() : mapreduce(_root_kind, _join_root_kinds, mar)
+@inline function _common_root_kind(mar::AbstractArray)
+    isempty(mar) && return _AtomicRoot()
+    K = Core.Compiler.return_type(_root_kind, Tuple{eltype(mar)})
+    Base.issingletontype(K) && return instance(K)
+    if !_is_host_array(mar)
+        has_a = _any_component((r, _) -> _root_kind(r) isa _AtomicRoot, mar, false)
+        has_c = _any_component((r, _) -> _root_kind(r) isa _ContinuousRoot, mar, false)
+        has_o = _any_component((r, _) -> _root_kind(r) isa _OtherRoot, mar, false)
+        return has_o || (has_a && has_c) ? _OtherRoot() :
+            has_c ? _ContinuousRoot() : _AtomicRoot()
+    end
+    mapreduce(_root_kind, _join_root_kinds, mar)
+end
 @inline _join_root_kinds(a::K, ::K) where {K} = a
 @inline _join_root_kinds(::Any, ::Any) = _OtherRoot()
-@inline _lebesgue_logd(μ::ProductMeasure{<:Tuple}, x) = sum(map(_lebesgue_logd, marginals(μ), _product_variate(μ, x)))
-@inline _lebesgue_logd(μ::ProductMeasure{<:NamedTuple}, x) = sum(map(_lebesgue_logd, values(marginals(μ)), _named_values(μ, x)))
+@inline _lebesgue_logd(μ::ProductMeasure{<:Tuple}, x) =
+    sum(
+        map(_lebesgue_logd, marginals(μ), _product_variate(μ, x));
+        init = zero(_logd_numtype(x)),
+    )
+@inline _lebesgue_logd(μ::ProductMeasure{<:NamedTuple}, x) =
+    sum(
+        map(_lebesgue_logd, values(marginals(μ)), _named_values(μ, x));
+        init = zero(_logd_numtype(x)),
+    )
 _lebesgue_logd(μ::ProductMeasure, x) = sum(map(_lebesgue_logd, marginals(μ), x); init = zero(_logd_numtype(x)))
 
+# Tuple products of scalar unit Lebesgue and counting measures carry the
+# bitmask of their atomic coordinates:
+@inline _ref_descriptor(::Type{ProductMeasure{Union{}}}) = _UnknownRef()
+@inline _ref_descriptor(::Type{<:ProductMeasure{T}}) where {T<:Tuple} =
+    _tuple_product_ref(T, Val(nothing))
+@inline _ref_descriptor(
+    ::Type{<:ProductMeasure{NamedTuple{names,T}}},
+) where {names,T<:Tuple} = _tuple_product_ref(T, Val(names))
+@inline _ref_descriptor(::Type{<:ProductMeasure{A}}) where {A<:AbstractArray} =
+    _array_product_type_ref(A)
+@generated function _array_product_type_ref(::Type{A}) where {A<:AbstractArray}
+    (A === Union{} || A isa Union) && return :(_UnknownRef())
+    S = A
+    while S !== Any
+        u = Base.unwrap_unionall(S)
+        if u isa DataType && u.name === Base.unwrap_unionall(AbstractArray).name
+            M, P = u.parameters[1], u.parameters[2]
+            if !Base.has_free_typevars(M) && P isa Int
+                return :(_array_product_ref(_type_ref_summary($M), Val($P)))
+            end
+            return :(_UnknownRef())
+        end
+        S = supertype(S)
+    end
+    return :(_UnknownRef())
+end
+@inline _array_product_ref(::Any, ::Val) = _UnknownRef()
+@inline _array_product_ref(::_UnitLebesgueRef{K,true}, ::Val{P}) where {K,P} =
+    _UnitLebesgueRef{K + P,false}()
+@inline _array_product_ref(::_UnitCountingRef{K}, ::Val{P}) where {K,P} =
+    _UnitCountingRef{K + P}()
+
+@generated function _tuple_product_ref(::Type{T}, ::Val{names}) where {T<:Tuple,names}
+    T isa DataType || return :(_UnknownRef())
+    params = T.parameters
+    D = length(params)
+    (1 <= D <= 63 && !any(Base.isvarargtype, params)) || return :(_UnknownRef())
+    qs = map(P -> :(_type_ref_summary($P)), params)
+    Expr(
+        :block,
+        Expr(:meta, :inline),
+        :(
+            _product_ref_from_mask(
+                Val($D),
+                Val($(QuoteNode(names))),
+                _product_stratum_mask(Val(UInt64(0)), Val(UInt64(1)), $(qs...)),
+            )
+        ),
+    )
+end
+
+@inline _product_stratum_mask(::Val{M}, ::Val) where {M} = Val(M)
+@inline _product_stratum_mask(
+    ::Val{M},
+    ::Val{B},
+    ::_UnitLebesgueRef{0,true},
+    rest...,
+) where {M,B} = _product_stratum_mask(Val(M), Val(B << 1), rest...)
+@inline _product_stratum_mask(
+    ::Val{M},
+    ::Val{B},
+    ::_UnitCountingRef{0},
+    rest...,
+) where {M,B} = _product_stratum_mask(Val(M | B), Val(B << 1), rest...)
+@inline _product_stratum_mask(::Val, ::Val, ::Any, rest...) = nothing
+
+@inline _product_ref_from_mask(::Val{D}, ::Val{names}, ::Val{M}) where {D,names,M} =
+    _ProductStratumRef{D,names,M}()
+@inline _product_ref_from_mask(::Val, ::Val, ::Nothing) = _UnknownRef()
+
 # Named tuple products pair their marginals by name:
-@inline function logdensity_rel_def(μ::ProductMeasure{<:NamedTuple{names}}, ν::ProductMeasure{<:NamedTuple{names}}, x) where {names}
-    sum(map(unsafe_logdensity_rel, values(marginals(μ)), values(marginals(ν)), _named_values(μ, x)))
+@inline function logdensity_rel_def(
+    μ::ProductMeasure{<:NamedTuple{names}},
+    ν::ProductMeasure{<:NamedTuple{names}},
+    x,
+) where {names}
+    vals = _named_values(μ, x)
+    mar_μ, mar_ν = values(marginals(μ)), values(marginals(ν))
+    sum(map(unsafe_logdensity_rel, mar_μ, mar_ν, vals); init = zero(_logd_numtype(x)))
 end
 @inline logdensity_rel_def(::ProductMeasure{<:NamedTuple}, ::ProductMeasure{<:NamedTuple}, ::Any) = _throw_marginal_mismatch()
+
+# Point masses on tuples and named tuples are products of scalar point masses:
+@inline _dirac_to_marginal_rel(a, m, xi) = unsafe_logdensity_rel(Dirac(a), m, xi)
+@inline _marginal_to_dirac_rel(m, a, xi) = unsafe_logdensity_rel(m, Dirac(a), xi)
+
+@inline function logdensity_rel_def(
+    μ::Dirac{<:NTuple{N,Any}},
+    ν::ProductMeasure{<:NTuple{N,Any}},
+    x,
+) where {N}
+    xs, z = _product_variate(ν, x), zero(_logd_numtype(x))
+    sum(map(_dirac_to_marginal_rel, μ.x, marginals(ν), xs); init = z)
+end
+@inline function logdensity_rel_def(
+    μ::ProductMeasure{<:NTuple{N,Any}},
+    ν::Dirac{<:NTuple{N,Any}},
+    x,
+) where {N}
+    xs, z = _product_variate(μ, x), zero(_logd_numtype(x))
+    sum(map(_marginal_to_dirac_rel, marginals(μ), ν.x, xs); init = z)
+end
+@inline function logdensity_rel_def(
+    μ::Dirac{<:NamedTuple{names}},
+    ν::ProductMeasure{<:NamedTuple{names}},
+    x,
+) where {names}
+    vals, mar, z = _named_values(ν, x), values(marginals(ν)), zero(_logd_numtype(x))
+    sum(map(_dirac_to_marginal_rel, values(μ.x), mar, vals); init = z)
+end
+@inline function logdensity_rel_def(
+    μ::ProductMeasure{<:NamedTuple{names}},
+    ν::Dirac{<:NamedTuple{names}},
+    x,
+) where {names}
+    vals, mar, z = _named_values(μ, x), values(marginals(μ)), zero(_logd_numtype(x))
+    sum(map(_marginal_to_dirac_rel, mar, values(ν.x), vals); init = z)
+end
 
 _mspace_names(μ::ProductMeasure{<:NamedTuple{names}}) where {names} = names
 
@@ -250,6 +403,7 @@ end
     d::ProductMeasure{NamedTuple{N,T}},
     x,
 ) where {func,N,T}
+    isempty(N) && return :(zero(_logd_numtype(x)))
     k1 = QuoteNode(first(N))
     q = quote
         m = marginals(d)
@@ -297,6 +451,7 @@ end
 # For tuples, `mapreduce` has trouble with type inference
 @inline function _marginalwise_ld(func::F, d::ProductMeasure{<:Tuple}, x) where {F}
     _check_marginal_count(marginals(d), x)
+    isempty(marginals(d)) && return zero(_logd_numtype(x))
     reduce(_add_logdensities, map(func, marginals(d), x))
 end
 
@@ -540,11 +695,19 @@ end
 end
 
 @inline function insupportof(d::AbstractProductMeasure, x)
-    mapreduce(insupportof, _insupport_and, marginals(d), x)
+    mapreduce(insupportof, _insupport_and, marginals(d), x; init = true)
+end
+@inline function insupportof(d::ProductMeasure{<:Tuple}, x::Tuple)
+    _check_marginal_count(marginals(d), x)
+    reduce(_insupport_and, map(insupportof, marginals(d), x); init = true)
 end
 @inline insupportof(d::ProductMeasure{<:NamedTuple}, x) = _named_insupport(d, x)
 @inline insupportof(d::ProductMeasure{<:NamedTuple}, x::AbstractArray) = _named_insupport(d, x)
-@inline _named_insupport(d, x) = mapreduce(insupportof, _insupport_and, values(marginals(d)), _named_values(d, x))
+@inline _named_insupport(d, x) = reduce(
+    _insupport_and,
+    map(insupportof, values(marginals(d)), _named_values(d, x));
+    init = true,
+)
 
 @inline _all_insupport(A::AbstractArray{<:NoFastInsupport{T}}) where {T} = NoFastInsupport{T}()
 @inline _all_insupport(A::AbstractArray) = all(A)

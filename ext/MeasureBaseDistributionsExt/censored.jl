@@ -9,8 +9,37 @@ const _ContinuousCensored = Distributions.Censored{<:Distribution{Univariate,Con
 function MeasureBase.AbstractMeasure(d::_ContinuousCensored)
     d0 = d.uncensored
     lo, hi = _censoring_bound(d.lower), _censoring_bound(d.upper)
-    t = truncate(asmeasure(d0), MeasureBase.IntervalSets.ClosedInterval(something(lo, -Inf), something(hi, Inf)))
-    superpose(t, _bound_atoms(MeasureBase.logsmf, d0, lo)..., _bound_atoms(MeasureBase.logcsmf, d0, hi)...)
+    iv = MeasureBase.IntervalSets.ClosedInterval(something(lo, -Inf), something(hi, Inf))
+    t = truncate(asmeasure(d0), iv)
+    superpose(
+        t,
+        _bound_atoms(MeasureBase.logsmf, d0, lo)...,
+        _bound_atoms(MeasureBase.logcsmf, d0, hi)...,
+    )
+end
+
+function AsMeasure{D}(::D) where {D<:_ContinuousCensored}
+    throw(ArgumentError(
+        "Don't wrap continuous Distributions.Censored in AsMeasure, use asmeasure instead.",
+    ))
+end
+
+function MeasureBase.AbstractMeasure(
+    d::Distributions.Truncated{<:Distribution{Univariate,Continuous},Continuous},
+)
+    if _has_atoms_dist(d.untruncated)
+        lo, hi = something(d.lower, -Inf), something(d.upper, Inf)
+        r = MeasureBase.restrict(x -> (lo <= x) & (x <= hi), asmeasure(d.untruncated))
+        return MeasureBase.weightedmeasure(-d.logtp, r)
+    end
+    AsMeasure{typeof(d)}(d)
+end
+
+function MeasureBase.AbstractMeasure(
+    d::Distributions.AffineDistribution{<:Real,Continuous},
+)
+    _has_atoms_dist(d.ρ) && return pushfwd(_ScalarAffine(d.μ, d.σ), asmeasure(d.ρ))
+    AsMeasure{typeof(d)}(d)
 end
 
 @inline _censoring_bound(x::Real) = isfinite(x) ? x : nothing

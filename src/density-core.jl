@@ -386,6 +386,68 @@ end
     )
 end
 
+# Static descriptors of unit-density reference systems for superposition
+# planning. Measures whose roots restrict a common ambient reference with
+# unit density need no relative-density corrections; mixed atomic and
+# Lebesgue or tuple-product strata reduce by reference stratum:
+struct _UnknownRef end
+struct _TrivialRef end
+struct _UnitLebesgueRef{K,B} end
+struct _UnitCountingRef{K} end
+struct _ProductStratumRef{D,names,M} end
+struct _MixedAtomicLebesgue{K} end
+struct _MixedProductStrata{D,names} end
+
+@inline _ref_descriptor(::Type) = _UnknownRef()
+@inline _ref_descriptor(::Type{Union{}}) = _TrivialRef()
+@inline _ref_descriptor(::Type{<:StdMeasure}) = _UnitLebesgueRef{0,true}()
+@inline _ref_descriptor(::Type{<:DensityMeasure{<:Any,B}}) where {B} = _type_ref_summary(B)
+
+@inline _type_ref_summary(::Type{T}) where {T} =
+    if T isa Union
+        _combine_ref(_type_ref_summary(T.a), _type_ref_summary(T.b))
+    else
+        _ref_descriptor(T)
+    end
+
+@inline _combine_ref(::Any, ::Any) = _UnknownRef()
+@inline _combine_ref(::_TrivialRef, b) = b
+@inline _combine_ref(a, ::_TrivialRef) = a
+@inline _combine_ref(a::_TrivialRef, ::_TrivialRef) = a
+@inline _combine_ref(::_UnitLebesgueRef{K,B1}, ::_UnitLebesgueRef{K,B2}) where {K,B1,B2} =
+    _UnitLebesgueRef{K,B1 & B2}()
+@inline _combine_ref(a::_UnitCountingRef{K}, ::_UnitCountingRef{K}) where {K} = a
+@inline _combine_ref(
+    ::_ProductStratumRef{D,names,M1},
+    ::_ProductStratumRef{D,names,M2},
+) where {D,names,M1,M2} =
+    M1 === M2 ? _ProductStratumRef{D,names,M1}() : _MixedProductStrata{D,names}()
+@inline _combine_ref(::_UnitLebesgueRef{K}, ::_UnitCountingRef{K}) where {K} =
+    _MixedAtomicLebesgue{K}()
+@inline _combine_ref(::_UnitCountingRef{K}, ::_UnitLebesgueRef{K}) where {K} =
+    _MixedAtomicLebesgue{K}()
+@inline _combine_ref(
+    s::_MixedAtomicLebesgue{K},
+    ::Union{_UnitLebesgueRef{K},_UnitCountingRef{K},_MixedAtomicLebesgue{K}},
+) where {K} = s
+@inline _combine_ref(
+    ::Union{_UnitLebesgueRef{K},_UnitCountingRef{K}},
+    s::_MixedAtomicLebesgue{K},
+) where {K} = s
+@inline _combine_ref(
+    s::_MixedProductStrata{D,names},
+    ::Union{_ProductStratumRef{D,names},_MixedProductStrata{D,names}},
+) where {D,names} = s
+@inline _combine_ref(
+    ::_ProductStratumRef{D,names},
+    s::_MixedProductStrata{D,names},
+) where {D,names} = s
+
+@inline _root_insupport(μ::AbstractMeasure, x) =
+    _insupport_mask(insupportof(rootmeasure(μ), x))
+@inline _root_insupport(::StdMeasure, ::Any) = true
+@inline _root_insupport(μ::DensityMeasure, x) = _root_insupport(μ.base, x)
+
 
 """
     MeasureBase.OpaqueRoot(space, sz, dof = nothing)

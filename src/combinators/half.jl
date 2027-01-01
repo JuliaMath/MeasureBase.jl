@@ -40,6 +40,8 @@ _symmetric_about_zero(μ::AbstractWeightedMeasure) = _symmetric_about_zero(basem
 @inline mspace_ndims(::Type{<:Half{M}}) where {M} = mspace_ndims(M)
 @inline stream_ndims(::Type{<:Half{M}}) where {M} = stream_ndims(M)
 @inline fixed_stream_size(::Type{<:Half{M}}) where {M} = fixed_stream_size(M)
+@inline _ref_descriptor(::Type{<:Half{M}}) where {M} = _type_ref_summary(M)
+@inline _root_insupport(μ::Half, x) = _root_insupport(unhalf(μ), x)
 @inline preferred_stdmeasure(::Type{<:Half}) = StdUniform
 
 function Base.show(io::IO, μ::Half)

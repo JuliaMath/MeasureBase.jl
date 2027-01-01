@@ -561,6 +561,25 @@ end
 end
 @inline _equal_roots(μ::_PushedRoot, ν::_PushedRoot) = isequal(μ.f, ν.f) && _equal_roots(μ.origin, ν.origin)
 
+@inline function _ref_descriptor(
+    ::Type{MU},
+) where {F,I,M,MU<:PushforwardMeasure{F,I,M,AdaptRootMeasure}}
+    (F <: Union{TransportFunction,NoInverse} || I <: NoInverse) && return _UnknownRef()
+    _adapted_pushfwd_ref(_type_ref_summary(M), mspace_ndims(MU))
+end
+@inline _adapted_pushfwd_ref(::Any, ::Any) = _UnknownRef()
+@inline _adapted_pushfwd_ref(::_UnitLebesgueRef{K}, n::Int) where {K} =
+    n == K ? _UnitLebesgueRef{K,K == 0}() : _UnknownRef()
+
+@inline function _ref_descriptor(
+    ::Type{MU},
+) where {F,I,M,MU<:PushforwardMeasure{F,I,M,PushfwdRootMeasure}}
+    (F <: NoInverse || I <: NoInverse) && return _UnknownRef()
+    _pushed_root_ref(_type_ref_summary(M), mspace_ndims(MU))
+end
+@inline _pushed_root_ref(::Any, ::Any) = _UnknownRef()
+@inline _pushed_root_ref(::_UnitCountingRef, n::Int) = _UnitCountingRef{n}()
+
 # A publicly supplied density relative to Euclidean volume transforms
 # with the inverse Jacobian. Ask for the source ratio before the Jacobian:
 # a carried reference can be meaningful without any ambient volume element.

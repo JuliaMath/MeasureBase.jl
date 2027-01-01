@@ -87,7 +87,7 @@ using Static: static
         @test superpose(μ, ν) == SuperpositionMeasure((μ, ν))
 
         s2 = superpose(μ, μ)
-        @test s2 isa WeightedMeasure && exp(s2.logweight) ≈ 2 && s2.base === μ
+        @test s2 isa WeightedMeasure && MeasureBase.dynamic(exp(s2.logweight)) ≈ 2 && s2.base === μ
 
         s4 = superpose(μ, μ, μ, μ)
         @test s4 isa WeightedMeasure && exp(s4.logweight) ≈ 4

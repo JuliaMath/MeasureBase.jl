@@ -79,6 +79,9 @@ _cat_measures(a::Tuple, b::Tuple) = (a..., b...)
 _cat_measures(a::AbstractVector, b::Tuple) = vcat(a, [b...])
 _cat_measures(a::Tuple, b::AbstractVector) = vcat([a...], b)
 _cat_measures(a::AbstractVector, b::AbstractVector) = vcat(a, b)
+_cat_measures(a::NamedTuple, b) = _cat_measures(values(a), b)
+_cat_measures(a, b::NamedTuple) = _cat_measures(a, values(b))
+_cat_measures(a::NamedTuple, b::NamedTuple) = _cat_measures(values(a), values(b))
 
 
 # Take the beginning of a flat vector stream as a variate of size `sz`,

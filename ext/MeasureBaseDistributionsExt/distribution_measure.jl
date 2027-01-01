@@ -145,6 +145,10 @@ end
 # binomial draws:
 @inline _dist_rand(rng::AbstractRNG, d) = rand(rng, d)
 @inline _dist_rand(rng::ConstantRNG, d::Distribution{Univariate}) = convert(eltype(d), Distributions.quantile(d, rand(rng)))
+@inline _dist_rand(rng::AbstractRNG, d::Distributions.AffineDistribution{<:Real,Discrete}) =
+    _ScalarAffine(d.μ, d.σ)(_dist_rand(rng, d.ρ))
+@inline _dist_rand(rng::ConstantRNG, d::Distributions.AffineDistribution{<:Real,Discrete}) =
+    _ScalarAffine(d.μ, d.σ)(_dist_rand(rng, d.ρ))
 # Samplers of non-array variates (e.g. LKJCholesky) fail with constant draws,
 # they draw a fixed variate:
 @inline _dist_rand(::ConstantRNG, d::Distribution{<:Union{Distributions.CholeskyVariate,Distributions.NamedTupleVariate}}) =
@@ -344,6 +348,196 @@ struct _UnitSphere end
 @inline MeasureBase.rootmeasure(m::AsMeasure{<:Distributions.DiscreteNonParametric}) = _atoms_root(m.obj)
 @inline _atoms_root(::Distributions.DiscreteNonParametric{<:Integer}) = Counting()
 @inline _atoms_root(d::Distributions.DiscreteNonParametric) = Counting(Distributions.support(d))
+@inline MeasureBase.rootmeasure(
+    m::AsMeasure{<:Distributions.Truncated{<:Distributions.DiscreteNonParametric,Discrete}},
+) = _atoms_root(m.obj)
+@inline _atoms_root(
+    ::Distributions.Truncated{<:Distributions.DiscreteNonParametric{<:Integer},Discrete},
+) = Counting()
+@inline function _atoms_root(
+    d::Distributions.Truncated{<:Distributions.DiscreteNonParametric,Discrete},
+)
+    supp = Distributions.support(d.untruncated)
+    Counting(filter(Base.Fix1(Distributions.insupport, d), supp))
+end
+@inline MeasureBase.rootmeasure(
+    m::AsMeasure{<:Distributions.Truncated{<:Distribution,Discrete}},
+) = rootmeasure(asmeasure(m.obj.untruncated))
+function MeasureBase.rootmeasure(
+    m::AsMeasure{<:Distributions.Censored{<:Distribution,Discrete}},
+)
+    d = m.obj
+    r0 = rootmeasure(asmeasure(d.uncensored))
+    lo, hi = _censoring_bound(d.lower), _censoring_bound(d.upper)
+    a_lo = !isnothing(lo) && !MeasureBase.insupportof(r0, lo) ?
+        (MeasureBase.Dirac(lo),) : ()
+    a_hi = !isnothing(hi) && hi != lo && !MeasureBase.insupportof(r0, hi) ?
+        (MeasureBase.Dirac(hi),) : ()
+    isempty(a_lo) && isempty(a_hi) && return r0
+    MeasureBase._measure_join((r0, a_lo..., a_hi...))
+end
+
+struct _ScalarAffine{T,S} <: Function
+    μ::T
+    σ::S
+end
+(f::_ScalarAffine)(x) = f.μ + f.σ * x
+struct _InvScalarAffine{T,S} <: Function
+    μ::T
+    σ::S
+end
+(g::_InvScalarAffine)(y) = g.σ \ (y - g.μ)
+MeasureBase.InverseFunctions.inverse(f::_ScalarAffine) = _InvScalarAffine(f.μ, f.σ)
+MeasureBase.InverseFunctions.inverse(g::_InvScalarAffine) = _ScalarAffine(g.μ, g.σ)
+ChangesOfVariables.with_logabsdet_jacobian(f::_ScalarAffine, x) =
+    (f(x), log(abs(f.σ)))
+ChangesOfVariables.with_logabsdet_jacobian(g::_InvScalarAffine, y) =
+    (g(y), -log(abs(g.σ)))
+
+@inline _affine_discrete_pushfwd(d::Distributions.AffineDistribution) =
+    pushfwd(_ScalarAffine(d.μ, d.σ), asmeasure(d.ρ), MeasureBase.PushfwdRootMeasure())
+@inline MeasureBase.rootmeasure(
+    m::AsMeasure{<:Distributions.AffineDistribution{<:Real,Discrete}},
+) = rootmeasure(_affine_discrete_pushfwd(m.obj))
+@inline MeasureBase.insupportof(
+    m::AsMeasure{<:Distributions.AffineDistribution{<:Real,Discrete}},
+    y,
+) = MeasureBase.insupportof(_affine_discrete_pushfwd(m.obj), y)
+@inline _dist_logdensity(
+    d::Distributions.AffineDistribution{<:Real,Discrete},
+    y,
+) = logdensityof(_affine_discrete_pushfwd(d), y)
+
+const _TruncAffineDiscrete =
+    Distributions.Truncated{<:Distributions.AffineDistribution{<:Real,Discrete},Discrete}
+
+function _preimage_lower(f::_ScalarAffine, m, bound, pos::Bool)
+    bound == (pos ? -Inf : Inf) && return nothing
+    bound == (pos ? Inf : -Inf) && return Inf
+    x = f.σ \ (bound - f.μ)
+    k = MeasureBase._atom_candidate(m, x)
+    if isfinite(k)
+        (pos ? f(k) < bound : f(k) > bound) && return nextfloat(float(max(x, k)))
+        return float(min(x, k))
+    end
+    float(x)
+end
+
+function _preimage_upper(f::_ScalarAffine, m, bound, pos::Bool)
+    bound == (pos ? Inf : -Inf) && return nothing
+    bound == (pos ? -Inf : Inf) && return -Inf
+    x = f.σ \ (bound - f.μ)
+    k = MeasureBase._atom_candidate(m, x)
+    if isfinite(k)
+        (pos ? f(k) > bound : f(k) < bound) && return prevfloat(float(min(x, k)))
+        return float(max(x, k))
+    end
+    float(x)
+end
+
+function _snap_integer_lower(::Type{E}, a) where {E<:Integer}
+    (isnothing(a) || a == -Inf) && return nothing, true
+    (isnan(a) || a > Float64(typemax(E))) && return nothing, false
+    ac = ceil(a)
+    ac < Float64(typemin(E)) ? (typemin(E), true) : (E(ac), true)
+end
+
+function _snap_integer_upper(::Type{E}, b) where {E<:Integer}
+    (isnothing(b) || b == Inf) && return nothing, true
+    (isnan(b) || b < Float64(typemin(E))) && return nothing, false
+    bf = floor(b)
+    bf > Float64(typemax(E)) ? (nothing, true) : (E(bf), true)
+end
+
+function _exact_trunc_affine(d::_TruncAffineDiscrete)
+    u = d.untruncated
+    lo, hi = something(d.lower, -Inf), something(d.upper, Inf)
+    lo <= hi || return nothing
+    f, m, pos = _ScalarAffine(u.μ, u.σ), asmeasure(u.ρ), u.σ > 0
+    a = _preimage_lower(f, m, pos ? lo : hi, pos)
+    b = _preimage_upper(f, m, pos ? hi : lo, pos)
+    (a === Inf || b === -Inf) && return nothing
+    if eltype(u.ρ) <: Integer
+        a, ok_a = _snap_integer_lower(eltype(u.ρ), a)
+        b, ok_b = _snap_integer_upper(eltype(u.ρ), b)
+        (ok_a && ok_b) || return nothing
+    end
+    (!isnothing(a) && !isnothing(b) && a > b) && return nothing
+    ρ_t = Distributions.truncated(u.ρ; lower = a, upper = b)
+    (ρ_t isa Distributions.Truncated && iszero(ρ_t.tp)) && return nothing
+    Distributions.AffineDistribution(u.μ, u.σ, ρ_t)
+end
+
+@inline function MeasureBase.rootmeasure(m::AsMeasure{<:_TruncAffineDiscrete})
+    d_ex = _exact_trunc_affine(m.obj)
+    isnothing(d_ex) && return rootmeasure(_affine_discrete_pushfwd(m.obj.untruncated))
+    rootmeasure(_affine_discrete_pushfwd(d_ex))
+end
+@inline function MeasureBase.insupportof(m::AsMeasure{<:_TruncAffineDiscrete}, y)
+    d_ex = _exact_trunc_affine(m.obj)
+    isnothing(d_ex) && return false & isfinite(y)
+    MeasureBase.insupportof(_affine_discrete_pushfwd(d_ex), y)
+end
+@inline function _dist_logdensity(d::_TruncAffineDiscrete, y)
+    R = _logd_type(d, y)
+    d_ex = _exact_trunc_affine(d)
+    isnothing(d_ex) && return R(-Inf)
+    convert(R, _dist_logdensity(d_ex, y))
+end
+@inline function _dist_rand(rng::AbstractRNG, d::_TruncAffineDiscrete)
+    d_ex = _exact_trunc_affine(d)
+    isnothing(d_ex) ? _dist_rand(rng, d.untruncated) : _dist_rand(rng, d_ex)
+end
+@inline function _dist_rand(rng::ConstantRNG, d::_TruncAffineDiscrete)
+    d_ex = _exact_trunc_affine(d)
+    isnothing(d_ex) ? _dist_rand(rng, d.untruncated) : _dist_rand(rng, d_ex)
+end
+_sized_powrand(
+    rng::AbstractRNG,
+    ::Type{T},
+    d::_TruncAffineDiscrete,
+    ::Tuple{},
+) where {T<:Real} = _native_draw(T, d, _dist_rand(rng, d))
+function _sized_powrand(
+    rng::AbstractRNG,
+    ::Type{T},
+    d::_TruncAffineDiscrete,
+    sz::StaticSizeLike,
+) where {T<:Real}
+    d_ex = _exact_trunc_affine(d)
+    isnothing(d_ex) && return _sized_powrand(rng, T, d.untruncated, sz)
+    _sized_powrand(rng, T, d_ex, sz)
+end
+function _flat_powrand_batch(
+    rng::AbstractRNG,
+    ::Type{T},
+    d::_TruncAffineDiscrete,
+    sz::Dims,
+) where {T<:Real}
+    d_ex = _exact_trunc_affine(d)
+    isnothing(d_ex) && return _flat_powrand_batch(rng, T, d.untruncated, sz)
+    _flat_powrand_batch(rng, T, d_ex, sz)
+end
+
+const _TruncDiscreteMixture = Distributions.Truncated{
+    <:Distributions.AbstractMixtureModel{Univariate,Discrete},
+    Discrete,
+}
+
+@inline function MeasureBase.insupportof(m::AsMeasure{<:_TruncDiscreteMixture}, y)
+    d = m.obj
+    lo, hi = something(d.lower, -Inf), something(d.upper, Inf)
+    (lo <= y) & (y <= hi) & MeasureBase.insupportof(asmeasure(d.untruncated), y)
+end
+@inline function _dist_logdensity(d::_TruncDiscreteMixture, y)
+    lo, hi = something(d.lower, -Inf), something(d.upper, Inf)
+    R = _logd_type(d, y)
+    MeasureBase._select(
+        (lo <= y) & (y <= hi),
+        () -> convert(R, logdensityof(asmeasure(d.untruncated), y) - d.logtp),
+        () -> R(-Inf),
+    )
+end
 
 @inline function MeasureBase._atom_candidate(m::AsMeasure{<:Distributions.DiscreteNonParametric}, x)
     s = Distributions.support(m.obj)
@@ -358,6 +552,60 @@ end
 end
 
 @inline MeasureBase.basemeasure(m::DistributionMeasure) = rootmeasure(m)
+
+# Closed Euclidean and integer-lattice distribution families whose static
+# type guarantees a unit Lebesgue or unit counting root measure:
+const _EuclideanScalarDist = Union{
+    Normal,Uniform,Exponential,Logistic,Cauchy,Laplace,LogNormal,Weibull,
+    Gamma,Beta,Distributions.TDist,Distributions.Chisq,Distributions.Erlang,
+    Distributions.InverseGamma,Distributions.InverseGaussian,Distributions.BetaPrime,
+    Distributions.FDist,Distributions.Frechet,Distributions.Gumbel,Distributions.Pareto,
+    Distributions.Rayleigh,Distributions.LogitNormal,Distributions.VonMises,
+    Distributions.Arcsine,Distributions.TriangularDist,Distributions.SymTriangularDist,
+    Distributions.GeneralizedExtremeValue,Distributions.GeneralizedPareto,
+    Distributions.Kumaraswamy,Distributions.Levy,Distributions.NormalCanon,
+    Distributions.NormalInverseGaussian,Distributions.NoncentralBeta,
+    Distributions.NoncentralChisq,Distributions.NoncentralF,Distributions.NoncentralT,
+}
+const _IntScalarDist = Union{
+    Poisson,Bernoulli,Distributions.Binomial,Distributions.Geometric,
+    Distributions.NegativeBinomial,Distributions.BetaBinomial,
+    Distributions.DiscreteUniform,Distributions.Hypergeometric,
+    Distributions.PoissonBinomial,Distributions.Skellam,
+}
+const _EuclideanArrayDist = Union{
+    AbstractMvNormal,Distributions.AbstractMvLogNormal,Distributions.AbstractMvTDist,
+}
+
+const _CountArrayDist = Union{Distributions.Multinomial,Distributions.DirichletMultinomial}
+
+@inline MeasureBase._ref_descriptor(::Type{<:AsMeasure{<:_EuclideanScalarDist}}) =
+    MeasureBase._UnitLebesgueRef{0,true}()
+@inline MeasureBase._ref_descriptor(::Type{<:AsMeasure{<:_IntScalarDist}}) =
+    MeasureBase._UnitCountingRef{0}()
+@inline MeasureBase._ref_descriptor(
+    ::Type{<:AsMeasure{<:Distributions.DiscreteNonParametric}},
+) = MeasureBase._UnitCountingRef{0}()
+@inline MeasureBase._ref_descriptor(::Type{<:AsMeasure{<:_CountArrayDist}}) =
+    MeasureBase._UnitCountingRef{1}()
+@inline MeasureBase._ref_descriptor(::Type{<:AsMeasure{<:_EuclideanArrayDist}}) =
+    MeasureBase._UnitLebesgueRef{1,false}()
+@inline MeasureBase._ref_descriptor(
+    ::Type{<:AsMeasure{<:Distributions.Truncated{D,Continuous}}},
+) where {D} = MeasureBase._type_ref_summary(AsMeasure{D})
+@inline MeasureBase._ref_descriptor(
+    ::Type{<:AsMeasure{<:Distributions.Truncated{D,Discrete}}},
+) where {D<:Union{_IntScalarDist,Distributions.DiscreteNonParametric}} =
+    MeasureBase._UnitCountingRef{0}()
+@inline MeasureBase._ref_descriptor(
+    ::Type{<:AsMeasure{<:Distributions.AffineDistribution{<:Real,Continuous,D}}},
+) where {D} = MeasureBase._type_ref_summary(AsMeasure{D})
+@inline function MeasureBase._ref_descriptor(
+    ::Type{<:AsMeasure{<:Distributions.AbstractMixtureModel{Univariate,Continuous,C}}},
+) where {C}
+    s = MeasureBase._type_ref_summary(AsMeasure{C})
+    s === MeasureBase._UnitLebesgueRef{0,true}() ? s : MeasureBase._UnknownRef()
+end
 
 @inline MeasureBase.massof(::DistributionMeasure) = static(1.0)
 

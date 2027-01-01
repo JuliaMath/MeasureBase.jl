@@ -73,6 +73,30 @@ function dirac end
 dirac(d::AbstractMeasure) = Dirac(rand(d))
 
 insupportof(d::Dirac, x) = x == d.x
+@inline insupportof(d::Dirac{<:NTuple{D,Number}}, x::NTuple{D,Number}) where {D} =
+    reduce(&, map(==, d.x, x); init = true)
+@inline insupportof(
+    d::Dirac{<:NamedTuple{names,<:NTuple{D,Number}}},
+    x::NamedTuple{names,<:NTuple{D,Number}},
+) where {names,D} = reduce(&, map(==, values(d.x), values(x)); init = true)
+
+const _TupleOrNamedDirac{D} =
+    Dirac{<:Union{NTuple{D,Number},NamedTuple{<:Any,<:NTuple{D,Number}}}}
+
+@inline function insupportof(
+    d::_TupleOrNamedDirac{D},
+    x::AbstractVector{<:Number},
+) where {D}
+    length(x) == D || _throw_size_mismatch()
+    vals = values(d.x)
+    i0 = firstindex(x) - 1
+    idx = ntuple(identity, Val(D))
+    if _is_host_array(x)
+        mapreduce(i -> @inbounds(x[i0 + i]) == vals[i], &, idx; init = true)
+    else
+        mapreduce(i -> all(view(x, (i0 + i):(i0 + i)) .== vals[i]), &, idx; init = true)
+    end
+end
 
 @inline getdof(::Dirac) = static(0)
 
@@ -87,6 +111,13 @@ insupportof(d::Dirac, x) = x == d.x
 @inline checked_arg(::Dirac{<:AbstractArray}, ::Number) = _throw_size_mismatch()
 @propagate_inbounds function checked_arg(μ::Dirac{<:AbstractArray}, x::AbstractArray)
     @boundscheck size(x) == size(μ.x) || _throw_size_mismatch()
+    x
+end
+@propagate_inbounds function checked_arg(
+    ::_TupleOrNamedDirac{D},
+    x::AbstractVector{<:Number},
+) where {D}
+    @boundscheck length(x) == D || _throw_size_mismatch()
     x
 end
 
@@ -153,3 +184,41 @@ Adapt.adapt_structure(to, μ::Dirac) = Dirac(Adapt.adapt(to, μ.x))
 # agree with each other where both have mass and are singular relative to
 # Lebesgue measure:
 @inline _root_kind(::Union{Counting,CountingBase,Dirac}) = _AtomicRoot()
+
+@inline _ref_descriptor(::Type{Dirac{Union{}}}) = _UnknownRef()
+@inline _ref_descriptor(::Type{<:Dirac{<:Number}}) = _UnitCountingRef{0}()
+@inline _ref_descriptor(::Type{<:Dirac{A}}) where {A<:AbstractArray} =
+    _dirac_array_ref(A)
+@inline _ref_descriptor(::Type{<:Dirac{T}}) where {T<:Tuple} =
+    _dirac_tuple_ref(T, Val(nothing))
+@inline _ref_descriptor(
+    ::Type{<:Dirac{NamedTuple{names,T}}},
+) where {names,T<:Tuple} = _dirac_tuple_ref(T, Val(names))
+
+@generated function _dirac_array_ref(::Type{A}) where {A<:AbstractArray}
+    (A === Union{} || A isa Union || !(eltype(A) <: Number)) && return :(_UnknownRef())
+    S = A
+    while S !== Any
+        u = Base.unwrap_unionall(S)
+        if u isa DataType && u.name === Base.unwrap_unionall(AbstractArray).name
+            P = u.parameters[2]
+            return P isa Int ? :(_UnitCountingRef{$P}()) : :(_UnknownRef())
+        end
+        S = supertype(S)
+    end
+    return :(_UnknownRef())
+end
+
+@generated function _dirac_tuple_ref(::Type{T}, ::Val{names}) where {T<:Tuple,names}
+    T isa DataType || return :(_UnknownRef())
+    (names === nothing || names isa Tuple{Vararg{Symbol}}) || return :(_UnknownRef())
+    params = T.parameters
+    D = length(params)
+    if 1 <= D <= 63 && !any(Base.isvarargtype, params) && all(p -> p <: Number, params)
+        mask = (UInt64(1) << D) - UInt64(1)
+        :(_ProductStratumRef{$D,$(QuoteNode(names)),$mask}())
+    else
+        :(_UnknownRef())
+    end
+end
+@inline _root_insupport(μ::Dirac, x) = _insupport_mask(insupportof(μ, x))

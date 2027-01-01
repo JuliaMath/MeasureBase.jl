@@ -1,9 +1,13 @@
 # This file is a part of MeasureBase.jl, licensed under the MIT License (MIT).
 
+import Pkg
 using Test
 using MeasureBase
 using Distributions
 import ForwardDiff, ForwardDiffPullbacks, ChainRulesCore
+
+@isdefined(TEST_MOONCAKE) ||
+    (const TEST_MOONCAKE = haskey(Pkg.project().dependencies, "Mooncake"))
 
 const MeasureBaseDistributionsExt = Base.get_extension(MeasureBase, :MeasureBaseDistributionsExt)
 @test MeasureBaseDistributionsExt isa Module
@@ -22,7 +26,7 @@ using .MeasureBaseDistributionsExt: DistributionMeasure
     include("test_gaussian_ladj.jl")
     include("test_device_kernels.jl")
     include("test_discrete_samplers.jl")
-    include("test_mooncake.jl")
+    TEST_MOONCAKE && include("test_mooncake.jl")
     include("test_reference_values.jl")
     include("test_truncated.jl")
     include("test_affine_ad.jl")
